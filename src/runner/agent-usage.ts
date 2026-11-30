@@ -255,10 +255,12 @@ function cursorStopEvents(buffer: Buffer, before: Before): Map<string, Found> {
     seq += 1;
     if (!isRecord(value) || before(start, value)) continue;
     const rawModel = typeof value.model_id === "string" && value.model_id ? value.model_id : typeof value.model === "string" && value.model ? value.model : "";
-    const input = num(value.input_tokens);
     const output = num(value.output_tokens);
     const cacheRead = num(value.cache_read_tokens);
     const cacheWrite = num(value.cache_write_tokens);
+    // Cursor's `input_tokens` includes `cache_read_tokens` (seen in real hook logs: input ≈ 1.1 × cache read); subtract so
+    // cached tokens are billed once, at the cache-read rate.
+    const input = Math.max(0, num(value.input_tokens) - cacheRead);
     if (input + output + cacheRead + cacheWrite === 0) continue;
     const inferred = inferProviderForModel(rawModel || "unknown");
     const id = typeof value.generation_id === "string" && value.generation_id ? value.generation_id : `cursor-${start}-${seq}`;

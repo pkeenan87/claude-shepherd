@@ -9979,10 +9979,10 @@ function cursorStopEvents(buffer, before) {
     seq += 1;
     if (!isRecord2(value) || before(start, value)) continue;
     const rawModel = typeof value.model_id === "string" && value.model_id ? value.model_id : typeof value.model === "string" && value.model ? value.model : "";
-    const input = num(value.input_tokens);
     const output = num(value.output_tokens);
     const cacheRead = num(value.cache_read_tokens);
     const cacheWrite = num(value.cache_write_tokens);
+    const input = Math.max(0, num(value.input_tokens) - cacheRead);
     if (input + output + cacheRead + cacheWrite === 0) continue;
     const inferred = inferProviderForModel(rawModel || "unknown");
     const id = typeof value.generation_id === "string" && value.generation_id ? value.generation_id : `cursor-${start}-${seq}`;
