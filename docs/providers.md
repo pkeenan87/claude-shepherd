@@ -8,9 +8,9 @@ There are two kinds of model value, and the first is the default: an **external 
 
 `models.*` can name a coding agent: `agent:claude`, or `agent:claude/opus` to pick the agent's own model. Built in: `claude`, `codex`, `cursor-agent`, `grok`, `agy`, `gemini`, `opencode` ([defaults](configuration.md#agents)). Override or add one under `agents` in your user config.
 
-An agent runs in a herdr sub-agent in the repo with its own login; shepherd never sees its credentials. Claude Code must run inside herdr. Agents start in an "accept edits" mode, so a shell command can stop for your approval; `shepherd build` prints which sub-agent is waiting. Claude Code and Codex are metered from their session logs; the others, Cursor included, show as "not metered" and count $0.
+An agent runs in a herdr sub-agent in the repo with its own login; shepherd never sees its credentials. Claude Code must run inside herdr. Agents start in an "accept edits" mode, so a shell command can stop for your approval; `shepherd build` prints which sub-agent is waiting. Claude Code, Codex, Gemini CLI and Antigravity (`agy`) are metered from their session logs, and Cursor from a stop hook shepherd installs; the others show as "not metered" and count $0.
 
-**Cursor.** `agent:cursor-agent/auto`, and when `cursor-agent --list-models` lists `auto-smart`, `agent:cursor-agent/auto-smart[optimize_for=cost|balanced|intelligence]`. The router needs a Teams or Enterprise plan. Quote values with brackets in YAML. Not metered.
+**Cursor.** `agent:cursor-agent/auto`, and when `cursor-agent --list-models` lists `auto-smart`, `agent:cursor-agent/auto-smart[optimize_for=cost|balanced|intelligence]`. The router needs a Teams or Enterprise plan. Quote values with brackets in YAML. Metered from its stop hook (cache reads, which Cursor counts inside its input tokens, are priced once, at the cache-read rate); by default `billing: subscription` records the API-equivalent price and counts $0 against budgets ([details](configuration.md#agents)).
 
 ## Pi-worker models
 

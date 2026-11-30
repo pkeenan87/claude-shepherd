@@ -66,6 +66,23 @@ agents:
     expect(sum.apiEquivalentUsd).toBe(8);
   });
 
+  it("does not double-count cursor-agent cache reads, which its input_tokens already include", async () => {
+    const cwd = await tempRepo();
+    const usageFile = path.join(cwd, ".shepherd", "cursor-usage.jsonl");
+    mkdirSync(path.dirname(usageFile), { recursive: true });
+    const meter = createAgentMeter("cursor-agent", { cwd, cursorUsageFile: usageFile })!;
+    writeFileSync(
+      usageFile,
+      [
+        JSON.stringify({ generation_id: "g1", model_id: "gemini-4-neon", input_tokens: 1_526_573, output_tokens: 25_600, cache_read_tokens: 1_391_501 }),
+        JSON.stringify({ generation_id: "g2", model_id: "gemini-4-neon", input_tokens: 10, output_tokens: 5, cache_read_tokens: 50 }),
+      ].join("\n") + "\n",
+    );
+    const calls = meter.collect();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.usage).toMatchObject({ input: 135_072, output: 25_605, cacheRead: 1_391_551, requests: 2 });
+  });
+
   it("meters cursor-agent stop-hook JSONL and applies routingFeePerMillionUsd only to third-party models", async () => {
     const cwd = await tempRepo();
     const usageFile = path.join(cwd, ".shepherd", "cursor-usage.jsonl");
