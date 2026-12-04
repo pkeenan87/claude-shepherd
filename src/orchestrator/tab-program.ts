@@ -7,11 +7,12 @@ import { isSessionLog } from "./agent-sweep.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { agentCommand, TRUST_PROMPTS, type TicketModel, type TrustPrompt } from "../agents.js";
+import { agentLaunch, cursorAgentCommand, type CursorFlavor, type TicketModel, type TrustPrompt } from "../agents.js";
 import type { CostRecord, Phase } from "../domain.js";
 import { lastAssistantText, ledgerChildSession, readChildSession, type ChildSessionFile } from "../herdr/session-file.js";
 import { redact } from "../redact.js";
 import { createAgentMeter, meteredEntries, notMeteredEntry } from "../runner/agent-usage.js";
+import { GROK_FLAVOR_LINE } from "../runner/cursor-flavor.js";
 import { CURSOR_SILENT_HINT, cursorHookInstalledLine, ensureCursorStatusHook } from "../runner/cursor-status.js";
 import { readStatus } from "../runner/pi-ticket.js";
 import type { Tab } from "../runner/tab.js";
@@ -72,11 +73,17 @@ export function piProgram(ctx: WorkflowContext, model: Extract<TicketModel, { ki
 export function agentProgram(ctx: WorkflowContext, model: Extract<TicketModel, { kind: "agent" }>, input: { home?: string; cwd?: string } & ProgramLedger): Program {
   const cwd = input.cwd ?? ctx.git.repoRoot;
   let cursorUsageFile: string | undefined;
+  let flavor: CursorFlavor | undefined;
+  if (model.name === "cursor-agent" && ctx.cursorFlavor) flavor = ctx.cursorFlavor(cursorAgentCommand(ctx.config));
+  const launch = agentLaunch(model, ctx.config, flavor);
+  if (launch.flavor === "grok") ctx.progress?.(GROK_FLAVOR_LINE);
   if (model.name === "cursor-agent") {
     const home = input.home ?? ctx.agentLogHome ?? homedir();
-    const hook = ensureCursorStatusHook(home);
-    if ("problem" in hook) throw new Error(hook.problem);
-    if (hook.changed) ctx.progress?.(cursorHookInstalledLine(home));
+    if (launch.cursorStatusHook) {
+      const hook = ensureCursorStatusHook(home);
+      if ("problem" in hook) throw new Error(hook.problem);
+      if (hook.changed) ctx.progress?.(cursorHookInstalledLine(home));
+    }
     const sessionsDir = path.join(ctx.store.root, "sessions");
     mkdirSync(sessionsDir, { recursive: true });
     cursorUsageFile = path.resolve(sessionsDir, `cursor-usage-${ctx.now().getTime()}-${ctx.id()}.jsonl`);
@@ -89,7 +96,7 @@ export function agentProgram(ctx: WorkflowContext, model: Extract<TicketModel, {
     onConsumed: (file, offset) => void ctx.store.advanceAgentLog(file, offset, input.job).catch(() => undefined),
     exclude: (file) => isSessionLog(ctx, file),
   });
-  const baseArgv = agentCommand(model, ctx.config);
+  const baseArgv = launch.argv;
   const extraEnv = [
     ...(model.name === "claude" ? ["SHEPHERD_SUBAGENT=1"] : []),
     ...(cursorUsageFile ? [`SHEPHERD_CURSOR_USAGE_LOG=${cursorUsageFile}`] : []),
@@ -97,8 +104,8 @@ export function agentProgram(ctx: WorkflowContext, model: Extract<TicketModel, {
   const argv = extraEnv.length > 0 ? ["env", ...extraEnv, ...baseArgv] : baseArgv;
   return {
     argv,
-    ...(TRUST_PROMPTS[model.name] ? { trust: TRUST_PROMPTS[model.name] } : {}),
-    ...(model.name === "cursor-agent" ? { silentHint: CURSOR_SILENT_HINT } : {}),
+    ...(launch.trust ? { trust: launch.trust } : {}),
+    ...(launch.cursorStatusHook ? { silentHint: CURSOR_SILENT_HINT } : {}),
     collect: () => {
       const calls = meter?.collect() ?? [];
       const entries = calls.length > 0 ? meteredEntries(model.name, calls) : [notMeteredEntry(model.name)];

@@ -1,3 +1,4 @@
+import type { CursorFlavor } from "../agents.js";
 /**
  * The /build driver: every ticket attempt runs as a herdr sub-agent (`hc run`) of the terminal shepherd was
  * started from, through `runTicket` (`runner/ticket.ts`). A Pi model runs as `pi -ne -e ticket-mode.ts` in the tab, an
@@ -30,6 +31,8 @@ export interface BuildHostOptions {
   timings?: TabTimings;
   /** Whether a `pi` can be started for a Pi-model ticket. Unset, no such check is made. */
   piAvailable?: () => boolean;
+  /** Which CLI `cursor-agent` is. Unset, it is Cursor's own. */
+  cursorFlavor?: (command: string) => CursorFlavor;
   /** Runs after anything is ledgered. */
   changed?: () => void;
 }
@@ -63,6 +66,7 @@ export function createBuildDriver(options: BuildHostOptions): BuildDriver {
           model,
           limits,
           config: workflow.config,
+          ...(options.cursorFlavor ? { cursorFlavor: options.cursorFlavor } : {}),
           ticketModePath: options.ticketModePath,
           ...(options.home ? { home: options.home } : {}),
           host: ticketHost(options.getWorkflow, options.changed),

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,7 +27,7 @@ const summaryFileOf = (prompt: string) => /to (\S+\.summary\.md) \(that file/.ex
 const gitIn = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 /** A /build driver over a real Workflow that runs every ticket through `runTicket` on a fake herdr client. */
-async function herdrBuild(options: { models?: string; check?: { ok: boolean }; fake?: FakeHerdrClientOptions; home?: string } = {}) {
+async function herdrBuild(options: { models?: string; check?: { ok: boolean }; fake?: FakeHerdrClientOptions; home?: string; cursorFlavor?: (command: string) => "cursor" | "grok" } = {}) {
   const config = tieredConfig(options.models ? `models:\n${options.models}\n` : "");
   const check = options.check ?? { ok: true };
   const progress: string[] = [];
@@ -46,7 +46,7 @@ async function herdrBuild(options: { models?: string; check?: { ok: boolean }; f
   const driver: BuildDriver = {
     async fresh(model, run, ticketId, limits, attempt) {
       return runTicket(
-        { client: fake.client, host: ticketHost(() => app as Workflow), space: "sp1", cwd: app.cwd, ticketId, attempt: attempt ?? 1, model, limits, config: app.config, ticketModePath: "/shepherd/src/ticket-mode.ts", home: options.home, sleep: async () => undefined },
+        { client: fake.client, host: ticketHost(() => app as Workflow), space: "sp1", cwd: app.cwd, ticketId, attempt: attempt ?? 1, model, limits, config: app.config, ticketModePath: "/shepherd/src/ticket-mode.ts", home: options.home, ...(options.cursorFlavor ? { cursorFlavor: options.cursorFlavor } : {}), sleep: async () => undefined },
         run,
       );
     },
@@ -153,6 +153,32 @@ describe("an agent ticket in a herdr tab", () => {
     expect(Object.keys(hooks.hooks).sort()).toEqual(["beforeSubmitPrompt", "sessionStart", "stop"]);
     expect(progress.filter((line) => line.startsWith("cursor-agent: installed shepherd's status hook in "))).toEqual([`cursor-agent: installed shepherd's status hook in ${path.join(home, ".cursor", "hooks.json")} (Cursor does not report idle/working to herdr on its own)`]);
     expect(fake.tabs[0]!.options.argv).toContain("cursor-agent");
+  });
+
+  it("runs cursor-agent as the Grok CLI when it is one: no hook, Grok's trust answer and flags, auto for auto-smart", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "cursor-home-"));
+    const screen = "Do you trust the contents of this directory?\n  > Yes, proceed  y\n    No, exit  n";
+    const { result, progress, fake } = await herdrBuild({
+      models: AGENT.replace("gemini", "cursor-agent/auto-smart[optimize_for=cost]"),
+      home,
+      cursorFlavor: () => "grok",
+      fake: { ready: () => ({ status: "blocked", exitCode: null, timedOut: false }), read: (tab) => (tab.keys.length ? "ready" : screen) },
+    });
+    expect(result.ok, result.text).toBe(true);
+    const tab = fake.tabs[0]!;
+    expect(tab.options.argv.slice(tab.options.argv.indexOf("cursor-agent"))).toEqual(["cursor-agent", "--permission-mode", "auto", "--model", "auto"]);
+    expect(tab.keys).toEqual(["y"]);
+    expect(existsSync(path.join(home, ".cursor"))).toBe(false);
+    expect(progress).toContain("cursor-agent is the Grok CLI (Cursor's grok channel): running it with Grok's flags");
+  });
+
+  it("keeps Cursor's argv and hook when the flavour probe says cursor", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "cursor-home-"));
+    const { result, fake } = await herdrBuild({ models: AGENT.replace("gemini", "cursor-agent/auto"), home, cursorFlavor: () => "cursor" });
+    expect(result.ok, result.text).toBe(true);
+    const argv = fake.tabs[0]!.options.argv;
+    expect(argv.slice(argv.indexOf("cursor-agent"))).toEqual(["cursor-agent", "--auto-review", "--trust", "--model", "auto"]);
+    expect(existsSync(path.join(home, ".cursor", "hooks.json"))).toBe(true);
   });
 
   it("stops a cursor-agent ticket with the reason when hooks.json cannot be merged", async () => {

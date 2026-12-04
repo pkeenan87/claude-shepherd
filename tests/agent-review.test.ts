@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,7 +17,7 @@ const FINDINGS = [
 const outFileOf = (prompt: string) => /findings to (\S+) \(no prose/.exec(prompt)![1]!;
 
 /** A repo with an uncommitted change, a workflow with `models.review` set, and a fake herdr whose agent writes `answer` to the findings file. */
-async function agentReview(options: { review?: string; answer?: string | undefined; fake?: FakeHerdrClientOptions; herdr?: boolean; withTask?: boolean } = {}) {
+async function agentReview(options: { review?: string; answer?: string | undefined; fake?: FakeHerdrClientOptions; herdr?: boolean; withTask?: boolean; cursorFlavor?: (command: string) => "cursor" | "grok"; home?: string } = {}) {
   const config = tieredConfig(`models: { review: '${options.review ?? "agent:gemini"}' }\n`);
   const reports: string[] = [];
   const progress: string[] = [];
@@ -28,7 +28,7 @@ async function agentReview(options: { review?: string; answer?: string | undefin
     },
     ...options.fake,
   });
-  const extras = { config, herdrTimings: { sleep: async () => undefined }, herdr: options.herdr === false ? undefined : fake.client, report: (markdown: string) => void reports.push(markdown), progress: (text: string) => void progress.push(text), ticketModePath: "/shepherd/dist/ticket-mode.mjs" };
+  const extras = { config, herdrTimings: { sleep: async () => undefined }, herdr: options.herdr === false ? undefined : fake.client, report: (markdown: string) => void reports.push(markdown), progress: (text: string) => void progress.push(text), ticketModePath: "/shepherd/dist/ticket-mode.mjs", ...(options.cursorFlavor ? { cursorFlavor: options.cursorFlavor } : {}), ...(options.home ? { agentLogHome: options.home } : {}) };
   const made = options.withTask ? await ticketWorkflow([sampleTicket("01")], extras) : { app: workflow(await tempRepo(), extras), cwd: "" };
   const app = made.app;
   mkdirSync(path.join(app.cwd, "src"), { recursive: true });
@@ -220,5 +220,43 @@ describe("/review --with", () => {
     expect(await t.run("--with a/b c/d")).toMatchObject({ ok: false, code: "USAGE" });
     expect(await t.run("please")).toMatchObject({ ok: false, code: "USAGE" });
     expect(t.fake.tabs).toEqual([]);
+  });
+});
+
+describe("/review with cursor-agent in either flavour", () => {
+  const GROK_SCREEN = "Do you trust the contents of this directory?\n  > Yes, proceed  y\n    No, exit  n";
+  const smart = "agent:cursor-agent/auto-smart[optimize_for=balanced]";
+  const trustFake = (): FakeHerdrClientOptions => ({
+    ready: () => ({ status: "blocked", exitCode: null, timedOut: false }),
+    read: (tab) => (tab.keys.length ? "ready" : GROK_SCREEN),
+  });
+
+  it("grok: writes no Cursor hook, answers Grok's trust prompt, runs Grok's flags with auto for auto-smart, and says so", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "cursor-home-"));
+    const asked: string[] = [];
+    const t = await agentReview({ review: smart, home, cursorFlavor: (command) => (asked.push(command), "grok"), fake: trustFake() });
+    const result = await t.run();
+    expect(result.ok, result.text).toBe(true);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((command) => command === "cursor-agent")).toBe(true);
+    const tab = t.fake.tabs[0]!;
+    expect(tab.options.argv).toContain("cursor-agent");
+    expect(tab.options.argv.slice(tab.options.argv.indexOf("cursor-agent"))).toEqual(["cursor-agent", "--permission-mode", "auto", "--model", "auto"]);
+    expect(tab.options.argv.join(" ")).not.toContain("--auto-review");
+    expect(tab.keys).toEqual(["y"]);
+    expect(existsSync(path.join(home, ".cursor", "hooks.json"))).toBe(false);
+    expect(t.progress).toContain("cursor-agent is the Grok CLI (Cursor's grok channel): running it with Grok's flags");
+  });
+
+  it("cursor: installs the hook and uses Cursor's argv", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "cursor-home-"));
+    const t = await agentReview({ review: smart, home, cursorFlavor: () => "cursor" });
+    const result = await t.run();
+    expect(result.ok, result.text).toBe(true);
+    const tab = t.fake.tabs[0]!;
+    expect(tab.options.argv.slice(tab.options.argv.indexOf("cursor-agent"))).toEqual(["cursor-agent", "--auto-review", "--trust", "--model", "auto-smart[optimize_for=balanced]"]);
+    expect(tab.keys).toEqual([]);
+    expect(existsSync(path.join(home, ".cursor", "hooks.json"))).toBe(true);
+    expect(t.progress.join("\n")).not.toContain("Grok CLI");
   });
 });

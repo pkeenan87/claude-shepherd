@@ -60,6 +60,7 @@ export class Workflow {
       herdrTimings: options.herdrTimings,
       ticketModePath: options.ticketModePath,
       piAvailable: options.piAvailable,
+      cursorFlavor: options.cursorFlavor,
       agentLogHome: options.agentLogHome,
       dailyRecords: options.dailyRecords,
       knownSessions: options.knownSessions,

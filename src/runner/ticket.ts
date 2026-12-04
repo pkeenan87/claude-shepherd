@@ -3,7 +3,7 @@
  * `pi -ne -e ticket-mode.ts` in the tab (`pi-ticket.ts`), an `agent:<name>` ticket runs that coding agent (`agent-ticket.ts`).
  * `herdrFor` is the check both need first: shepherd must itself be inside herdr, and `hc` must work.
  */
-import { agentCommand, type AgentsConfig } from "../agents.js";
+import { agentLaunch, cursorAgentCommand, type AgentsConfig, type CursorFlavor } from "../agents.js";
 import type { ChunkLimits, ChunkSession, ModelRef } from "../orchestrator/build.js";
 import type { HerdrClient } from "../herdr/client.js";
 import { messageOf, type TabTimings } from "./tab.js";
@@ -42,6 +42,8 @@ export interface TicketRunInput extends TabTimings {
   limits?: ChunkLimits;
   /** The config's agents, for the argv of an agent ticket. */
   config: AgentsConfig;
+  /** Which CLI `cursor-agent` is. Unset, it is Cursor's own. */
+  cursorFlavor?: (command: string) => CursorFlavor;
   /** Absolute path of this install's `src/ticket-mode.ts`. */
   ticketModePath: string;
   /** Replaces the home directory an agent's usage log is read under (tests). */
@@ -53,10 +55,12 @@ export async function runTicket(input: TicketRunInput, run: (session: ChunkSessi
   const { model } = input;
   if (!model.agent) return runPiTicket(input, run);
   let argv: string[];
+  let flavor: CursorFlavor | undefined;
   try {
-    argv = agentCommand({ kind: "agent", ...model.agent }, input.config);
+    if (model.agent.name === "cursor-agent" && input.cursorFlavor) flavor = input.cursorFlavor(cursorAgentCommand(input.config));
+    argv = agentLaunch({ kind: "agent", ...model.agent }, input.config, flavor).argv;
   } catch (error) {
     return { stopped: `Ticket ${input.ticketId} cannot start: ${messageOf(error)}` };
   }
-  return runAgentTicket({ ...input, agent: model.agent, argv }, run);
+  return runAgentTicket({ ...input, agent: model.agent, argv, ...(flavor ? { flavor } : {}) }, run);
 }

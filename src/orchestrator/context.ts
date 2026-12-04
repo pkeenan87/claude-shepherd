@@ -1,3 +1,4 @@
+import type { CursorFlavor } from "../agents.js";
 import { WorkflowError, type CommandResult, type CostRecord, type Phase, type TaskState } from "../domain.js";
 import type { WorkflowConfig } from "../config.js";
 import type { GitWorkspace } from "../git/workspace.js";
@@ -43,6 +44,8 @@ export interface WorkflowContext {
   ticketModePath?: string;
   /** Whether a `pi` program can be started for a Pi model's ticket or review. Unset, no such check is made. */
   piAvailable?: () => boolean;
+  /** Which CLI `agent:cursor-agent` is, asked with its command. Unset (tests), it is Cursor's own: no binary is run. */
+  cursorFlavor?: (command: string) => CursorFlavor;
 }
 
 export function fail(code: string, text: string): CommandResult {
