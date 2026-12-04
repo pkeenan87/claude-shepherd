@@ -19,7 +19,7 @@
  *
  * Never throws: any failure is a `{ stopped }`, which `runBuild` handles like the Pi runner's.
  */
-import { TRUST_PROMPTS } from "../agents.js";
+import { TRUST_PROMPTS, type CursorFlavor } from "../agents.js";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -27,6 +27,7 @@ import type { ChunkSession } from "../orchestrator/build.js";
 import type { HerdrClient } from "../herdr/client.js";
 import { redact } from "../redact.js";
 import { createAgentMeter, meteredEntries, notMeteredEntry, type AgentLedgerEntry, type AgentMeter } from "./agent-usage.js";
+import { GROK_FLAVOR_LINE } from "./cursor-flavor.js";
 import { CURSOR_SILENT_HINT, cursorHookInstalledLine, ensureCursorStatusHook } from "./cursor-status.js";
 import { messageOf, openTab, tabName, type Tab, type TabTimings } from "./tab.js";
 
@@ -76,6 +77,8 @@ export interface AgentTicketInput extends TabTimings {
   argv: string[];
   /** Replaces the home directory the agent's usage log is read under (tests). */
   home?: string;
+  /** Which CLI `cursor-agent` is; `argv` is already built for it. Unset, Cursor's own. */
+  flavor?: CursorFlavor;
 }
 
 export async function runAgentTicket(input: AgentTicketInput, run: (session: ChunkSession) => Promise<void>): Promise<void | { stopped: string }> {
@@ -96,7 +99,9 @@ export async function runAgentTicket(input: AgentTicketInput, run: (session: Chu
       onConsumed: host.agentLogRead ? (file: string, offset: number) => host.agentLogRead!(file, offset, `agent ${input.agent.name}`) : undefined,
       ...(host.agentLogExcluded ? { exclude: (file: string) => host.agentLogExcluded!(file) } : {}),
     });
-    if (input.agent.name === "cursor-agent") {
+    const grok = input.agent.name === "cursor-agent" && input.flavor === "grok";
+    if (grok) host.progress(GROK_FLAVOR_LINE);
+    if (input.agent.name === "cursor-agent" && !grok) {
       const home = input.home ?? homedir();
       const hook = ensureCursorStatusHook(home);
       if ("problem" in hook) return { stopped: `Ticket ${ticketId} cannot start: ${hook.problem}. /build again.` };
@@ -113,8 +118,8 @@ export async function runAgentTicket(input: AgentTicketInput, run: (session: Chu
         argv,
         name,
         labels: { "shepherd.ticket": ticketId },
-        ...(TRUST_PROMPTS[input.agent.name] ? { trust: TRUST_PROMPTS[input.agent.name] } : {}),
-        ...(input.agent.name === "cursor-agent" ? { silentHint: CURSOR_SILENT_HINT } : {}),
+        ...((grok ? TRUST_PROMPTS.grok : TRUST_PROMPTS[input.agent.name]) ? { trust: grok ? TRUST_PROMPTS.grok : TRUST_PROMPTS[input.agent.name] } : {}),
+        ...(input.agent.name === "cursor-agent" && !grok ? { silentHint: CURSOR_SILENT_HINT } : {}),
         progress: host.progress,
         blockedNotice: `Ticket ${ticketId} is waiting for you in herdr sub-agent ${name} (agents list)`,
       });

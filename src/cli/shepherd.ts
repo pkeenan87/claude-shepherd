@@ -1,3 +1,4 @@
+import type { CursorFlavor } from "../agents.js";
 /**
  * shepherd: the command line of the Claude Code plugin. `cost` and `status` are for people and skills; `hook` is what the
  * plugin's hooks run (stdin is Claude Code's hook JSON). A hook never throws and exits 0 except where it blocks by its
@@ -72,6 +73,8 @@ export interface CliOptions {
   runner?: CheckRunner;
   herdrTimings?: TabTimings;
   piAvailable?: () => boolean;
+  /** Which CLI `cursor-agent` is (default: ask it with `--version`). */
+  cursorFlavor?: (command: string) => CursorFlavor;
   ticketModePath?: string;
   exit?: (code: number) => void;
   /** The bundle the status line launcher runs (default: this file). */

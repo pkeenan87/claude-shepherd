@@ -12,6 +12,8 @@ An agent runs in a herdr sub-agent in the repo with its own login; shepherd neve
 
 **Cursor.** `agent:cursor-agent/auto`, and when `cursor-agent --list-models` lists `auto-smart`, `agent:cursor-agent/auto-smart[optimize_for=cost|balanced|intelligence]`. The router needs a Teams or Enterprise plan. Quote values with brackets in YAML. Metered from its stop hook (cache reads, which Cursor counts inside its input tokens, are priced once, at the cache-read rate); by default `billing: subscription` records the API-equivalent price and counts $0 against budgets ([details](configuration.md#agents)).
 
+**Cursor's grok channel.** On `cursor-agent update --channel grok` the `cursor-agent` command is the Grok CLI (`cursor-agent --version` prints `grok 2.0.9 ...`; the classic one prints a date version). shepherd asks `--version` once per run and handles both: as Grok it runs `--permission-mode auto` (Grok's flags, not `--auto-review --trust`), answers Grok's trust prompt, installs no Cursor hook (Grok reports its own status to herdr), and passes `auto-smart` / `auto-smart[...]` as `auto` (Grok rejects the router models; other models pass through). A `run` you set for `cursor-agent` under `agents` is kept; only the model is mapped. Under Grok the run is not metered (Grok does not fire Cursor's hooks), so it shows as "not metered" and counts $0, and the panel's `--list-models` / `auto-smart` picker does not apply.
+
 ## Pi-worker models
 
 A model written `provider/id` runs as `pi -ne -e <plugin>/dist/ticket-mode.mjs --model provider/id --session-dir …` in a sub-agent. Install [Pi](https://github.com/earendil-works/pi) so that `pi` is on `PATH`; a build whose next ticket needs it and cannot find it stops (`NEEDS_PI`) before making a branch. Pi owns the sign-in:

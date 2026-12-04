@@ -151,3 +151,49 @@ export function agentCommand(ref: Extract<TicketModel, { kind: "agent" }>, confi
   if (!def.modelFlag) throw new WorkflowError("CONFIG_INVALID", `The ${ref.name} agent has no modelFlag, so agent:${ref.name}/${ref.model} cannot pick a model.`);
   return [...def.run, def.modelFlag, ref.model];
 }
+
+/** Which CLI the `cursor-agent` command is: Cursor's own, or the Grok CLI that Cursor's "grok" release channel installs under that name. */
+export type CursorFlavor = "cursor" | "grok";
+
+/** The command `agent:cursor-agent` starts (the first word of its `run`), which `probeCursorFlavor` asks for its version. */
+export function cursorAgentCommand(config: AgentsConfig = {}): string {
+  return agentTable(config)["cursor-agent"]?.run[0] ?? "cursor-agent";
+}
+
+/** Grok does not take Cursor's `auto-smart[...]` router models; `auto` is its nearest. Other models pass through. */
+export function grokModel(model: string): string {
+  return /^auto-smart(\[.*\])?$/.test(model) ? "auto" : model;
+}
+
+/** How an agent is started in a tab. */
+export interface AgentLaunch {
+  argv: string[];
+  /** The trust prompt to answer, if the CLI has one. */
+  trust?: TrustPrompt;
+  /** Whether Cursor's hooks.json status hook (and `silentHint`) is needed: cursor-agent in its Cursor flavour only. */
+  cursorStatusHook: boolean;
+  /** Set when `agent:cursor-agent` is the Grok CLI. */
+  flavor?: CursorFlavor;
+}
+
+/**
+ * The one place that decides how an agent starts. Everything but cursor-agent is `agentCommand` and `TRUST_PROMPTS`.
+ * cursor-agent as the Grok CLI (`flavor: "grok"`) gets Grok's flags and trust prompt, reports its own status to herdr
+ * (no Cursor hook), and an `auto-smart` model becomes `auto`; a user `run` override for it is kept, only the model mapped.
+ */
+export function agentLaunch(ref: Extract<TicketModel, { kind: "agent" }>, config: AgentsConfig = {}, flavor: CursorFlavor = "cursor"): AgentLaunch {
+  const isCursor = ref.name === "cursor-agent";
+  if (!isCursor || flavor === "cursor") {
+    return { argv: agentCommand(ref, config), ...(TRUST_PROMPTS[ref.name] ? { trust: TRUST_PROMPTS[ref.name] } : {}), cursorStatusHook: isCursor };
+  }
+  const mapped = ref.model !== undefined ? { ...ref, model: grokModel(ref.model) } : ref;
+  const overridden = config.agents?.["cursor-agent"]?.run !== undefined;
+  let argv: string[];
+  if (overridden) argv = agentCommand(mapped, config);
+  else {
+    const def = BUILTIN_AGENTS["cursor-agent"]!;
+    argv = [def.run[0]!, ...BUILTIN_AGENTS.grok!.run.slice(1)];
+    if (mapped.model !== undefined) argv.push(agentTable(config)["cursor-agent"]!.modelFlag ?? def.modelFlag!, mapped.model);
+  }
+  return { argv, trust: TRUST_PROMPTS.grok, cursorStatusHook: false, flavor: "grok" };
+}

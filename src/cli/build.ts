@@ -13,6 +13,7 @@ import { modelFor } from "../orchestrator/routing.js";
 import { runBuild } from "../orchestrator/build.js";
 import { closeAllWarmTicketReviews } from "../orchestrator/ticket-review.js";
 import { redact } from "../redact.js";
+import { probeCursorFlavor } from "../runner/cursor-flavor.js";
 import { piOnPath } from "../runner/pi-path.js";
 import { modelText, parseTicketModel, type TicketModel } from "../agents.js";
 import { createBuildDriver, ticketModePath } from "./build-host.js";
@@ -127,8 +128,9 @@ export async function buildCommand(rest: string[], io: CliIo, options: CliOption
   const inner = options.herdr ?? createHerdrClient({ env });
   const { client, open: openTabs } = tracked(inner);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
+  const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const modePath = options.ticketModePath ?? ticketModePath();
-  const opened = await open({ progress, report, herdr: client, piAvailable, ticketModePath: modePath, ...(options.runner ? { runner: options.runner } : {}), ...(options.herdrTimings ? { herdrTimings: options.herdrTimings } : {}) });
+  const opened = await open({ progress, report, herdr: client, piAvailable, cursorFlavor, ticketModePath: modePath, ...(options.runner ? { runner: options.runner } : {}), ...(options.herdrTimings ? { herdrTimings: options.herdrTimings } : {}) });
   if ("problem" in opened) return emitResult({ ok: false, code: opened.code ?? "NO_REPO", text: opened.problem });
   const { workflow, root } = opened;
   let overrideModel: TicketModel | undefined;
@@ -140,7 +142,7 @@ export async function buildCommand(rest: string[], io: CliIo, options: CliOption
     }
   }
 
-  const driver = createBuildDriver({ getWorkflow: () => workflow, client, cwd: root, ticketModePath: modePath, home: options.home, piAvailable, ...(options.herdrTimings ? { timings: options.herdrTimings } : {}) });
+  const driver = createBuildDriver({ getWorkflow: () => workflow, client, cwd: root, ticketModePath: modePath, home: options.home, piAvailable, cursorFlavor, ...(options.herdrTimings ? { timings: options.herdrTimings } : {}) });
   const exit = options.exit ?? ((code: number) => process.exit(code));
   let leaving = false;
   const onSignal = () => {

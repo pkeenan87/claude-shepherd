@@ -7574,6 +7574,28 @@ function agentCommand(ref, config = {}) {
   if (!def.modelFlag) throw new WorkflowError("CONFIG_INVALID", `The ${ref.name} agent has no modelFlag, so agent:${ref.name}/${ref.model} cannot pick a model.`);
   return [...def.run, def.modelFlag, ref.model];
 }
+function cursorAgentCommand(config = {}) {
+  return agentTable(config)["cursor-agent"]?.run[0] ?? "cursor-agent";
+}
+function grokModel(model) {
+  return /^auto-smart(\[.*\])?$/.test(model) ? "auto" : model;
+}
+function agentLaunch(ref, config = {}, flavor = "cursor") {
+  const isCursor = ref.name === "cursor-agent";
+  if (!isCursor || flavor === "cursor") {
+    return { argv: agentCommand(ref, config), ...TRUST_PROMPTS[ref.name] ? { trust: TRUST_PROMPTS[ref.name] } : {}, cursorStatusHook: isCursor };
+  }
+  const mapped = ref.model !== void 0 ? { ...ref, model: grokModel(ref.model) } : ref;
+  const overridden = config.agents?.["cursor-agent"]?.run !== void 0;
+  let argv;
+  if (overridden) argv = agentCommand(mapped, config);
+  else {
+    const def = BUILTIN_AGENTS["cursor-agent"];
+    argv = [def.run[0], ...BUILTIN_AGENTS.grok.run.slice(1)];
+    if (mapped.model !== void 0) argv.push(agentTable(config)["cursor-agent"].modelFlag ?? def.modelFlag, mapped.model);
+  }
+  return { argv, trust: TRUST_PROMPTS.grok, cursorStatusHook: false, flavor: "grok" };
+}
 
 // src/redact.ts
 var KEY_WORD = String.raw`(?:api[_-]?key|apikey|secret|password|passwd|pwd|token|refresh(?:[_-]?token)?|credentials?|private[_-]?key|access[_-]?key)`;
@@ -11539,6 +11561,23 @@ import { homedir as homedir5 } from "node:os";
 import { mkdirSync as mkdirSync3, readFileSync as readFileSync6, rmSync as rmSync2 } from "node:fs";
 import path11 from "node:path";
 
+// src/runner/cursor-flavor.ts
+import { execFileSync } from "node:child_process";
+var cache = /* @__PURE__ */ new Map();
+function probeCursorFlavor(command) {
+  const known = cache.get(command);
+  if (known) return known;
+  let flavor = "cursor";
+  try {
+    const out = execFileSync(command, ["--version"], { timeout: 5e3, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    if (/^\s*grok\b/i.test(out)) flavor = "grok";
+  } catch {
+  }
+  cache.set(command, flavor);
+  return flavor;
+}
+var GROK_FLAVOR_LINE = "cursor-agent is the Grok CLI (Cursor's grok channel): running it with Grok's flags";
+
 // src/runner/cursor-status.ts
 import { chmodSync, existsSync as existsSync5, readFileSync as readFileSync5 } from "node:fs";
 import path10 from "node:path";
@@ -11654,7 +11693,9 @@ async function runAgentTicket(input, run3) {
       onConsumed: host.agentLogRead ? (file, offset) => host.agentLogRead(file, offset, `agent ${input.agent.name}`) : void 0,
       ...host.agentLogExcluded ? { exclude: (file) => host.agentLogExcluded(file) } : {}
     });
-    if (input.agent.name === "cursor-agent") {
+    const grok = input.agent.name === "cursor-agent" && input.flavor === "grok";
+    if (grok) host.progress(GROK_FLAVOR_LINE);
+    if (input.agent.name === "cursor-agent" && !grok) {
       const home = input.home ?? homedir5();
       const hook = ensureCursorStatusHook(home);
       if ("problem" in hook) return { stopped: `Ticket ${ticketId} cannot start: ${hook.problem}. /build again.` };
@@ -11671,8 +11712,8 @@ async function runAgentTicket(input, run3) {
         argv,
         name,
         labels: { "shepherd.ticket": ticketId },
-        ...TRUST_PROMPTS[input.agent.name] ? { trust: TRUST_PROMPTS[input.agent.name] } : {},
-        ...input.agent.name === "cursor-agent" ? { silentHint: CURSOR_SILENT_HINT } : {},
+        ...(grok ? TRUST_PROMPTS.grok : TRUST_PROMPTS[input.agent.name]) ? { trust: grok ? TRUST_PROMPTS.grok : TRUST_PROMPTS[input.agent.name] } : {},
+        ...input.agent.name === "cursor-agent" && !grok ? { silentHint: CURSOR_SILENT_HINT } : {},
         progress: host.progress,
         blockedNotice: `Ticket ${ticketId} is waiting for you in herdr sub-agent ${name} (agents list)`
       });
@@ -12007,12 +12048,14 @@ async function runTicket(input, run3) {
   const { model } = input;
   if (!model.agent) return runPiTicket(input, run3);
   let argv;
+  let flavor;
   try {
-    argv = agentCommand({ kind: "agent", ...model.agent }, input.config);
+    if (model.agent.name === "cursor-agent" && input.cursorFlavor) flavor = input.cursorFlavor(cursorAgentCommand(input.config));
+    argv = agentLaunch({ kind: "agent", ...model.agent }, input.config, flavor).argv;
   } catch (error) {
     return { stopped: `Ticket ${input.ticketId} cannot start: ${messageOf(error)}` };
   }
-  return runAgentTicket({ ...input, agent: model.agent, argv }, run3);
+  return runAgentTicket({ ...input, agent: model.agent, argv, ...flavor ? { flavor } : {} }, run3);
 }
 
 // src/orchestrator/tab-program.ts
@@ -12044,11 +12087,17 @@ function piProgram(ctx, model, input) {
 function agentProgram(ctx, model, input) {
   const cwd = input.cwd ?? ctx.git.repoRoot;
   let cursorUsageFile;
+  let flavor;
+  if (model.name === "cursor-agent" && ctx.cursorFlavor) flavor = ctx.cursorFlavor(cursorAgentCommand(ctx.config));
+  const launch = agentLaunch(model, ctx.config, flavor);
+  if (launch.flavor === "grok") ctx.progress?.(GROK_FLAVOR_LINE);
   if (model.name === "cursor-agent") {
     const home = input.home ?? ctx.agentLogHome ?? homedir6();
-    const hook = ensureCursorStatusHook(home);
-    if ("problem" in hook) throw new Error(hook.problem);
-    if (hook.changed) ctx.progress?.(cursorHookInstalledLine(home));
+    if (launch.cursorStatusHook) {
+      const hook = ensureCursorStatusHook(home);
+      if ("problem" in hook) throw new Error(hook.problem);
+      if (hook.changed) ctx.progress?.(cursorHookInstalledLine(home));
+    }
     const sessionsDir = path14.join(ctx.store.root, "sessions");
     mkdirSync5(sessionsDir, { recursive: true });
     cursorUsageFile = path14.resolve(sessionsDir, `cursor-usage-${ctx.now().getTime()}-${ctx.id()}.jsonl`);
@@ -12060,7 +12109,7 @@ function agentProgram(ctx, model, input) {
     onConsumed: (file, offset) => void ctx.store.advanceAgentLog(file, offset, input.job).catch(() => void 0),
     exclude: (file) => isSessionLog(ctx, file)
   });
-  const baseArgv = agentCommand(model, ctx.config);
+  const baseArgv = launch.argv;
   const extraEnv = [
     ...model.name === "claude" ? ["SHEPHERD_SUBAGENT=1"] : [],
     ...cursorUsageFile ? [`SHEPHERD_CURSOR_USAGE_LOG=${cursorUsageFile}`] : []
@@ -12068,8 +12117,8 @@ function agentProgram(ctx, model, input) {
   const argv = extraEnv.length > 0 ? ["env", ...extraEnv, ...baseArgv] : baseArgv;
   return {
     argv,
-    ...TRUST_PROMPTS[model.name] ? { trust: TRUST_PROMPTS[model.name] } : {},
-    ...model.name === "cursor-agent" ? { silentHint: CURSOR_SILENT_HINT } : {},
+    ...launch.trust ? { trust: launch.trust } : {},
+    ...launch.cursorStatusHook ? { silentHint: CURSOR_SILENT_HINT } : {},
     collect: () => {
       const calls = meter?.collect() ?? [];
       const entries = calls.length > 0 ? meteredEntries(model.name, calls) : [notMeteredEntry(model.name)];
@@ -15394,6 +15443,7 @@ var Workflow = class {
       herdrTimings: options.herdrTimings,
       ticketModePath: options.ticketModePath,
       piAvailable: options.piAvailable,
+      cursorFlavor: options.cursorFlavor,
       agentLogHome: options.agentLogHome,
       dailyRecords: options.dailyRecords,
       knownSessions: options.knownSessions
@@ -15867,6 +15917,7 @@ function createBuildDriver(options) {
           model,
           limits,
           config: workflow.config,
+          ...options.cursorFlavor ? { cursorFlavor: options.cursorFlavor } : {},
           ticketModePath: options.ticketModePath,
           ...options.home ? { home: options.home } : {},
           host: ticketHost(options.getWorkflow, options.changed)
@@ -16247,8 +16298,9 @@ async function buildCommand(rest, io, options, open2) {
   const inner = options.herdr ?? createHerdrClient({ env });
   const { client, open: openTabs } = tracked(inner);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
+  const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const modePath = options.ticketModePath ?? ticketModePath();
-  const opened = await open2({ progress, report, herdr: client, piAvailable, ticketModePath: modePath, ...options.runner ? { runner: options.runner } : {}, ...options.herdrTimings ? { herdrTimings: options.herdrTimings } : {} });
+  const opened = await open2({ progress, report, herdr: client, piAvailable, cursorFlavor, ticketModePath: modePath, ...options.runner ? { runner: options.runner } : {}, ...options.herdrTimings ? { herdrTimings: options.herdrTimings } : {} });
   if ("problem" in opened) return emitResult({ ok: false, code: opened.code ?? "NO_REPO", text: opened.problem });
   const { workflow, root } = opened;
   let overrideModel;
@@ -16259,7 +16311,7 @@ async function buildCommand(rest, io, options, open2) {
       return emitResult({ ok: false, code: "CONFIG_INVALID", text: redact(error.message || `Invalid --with model: ${withModelRaw}`) });
     }
   }
-  const driver = createBuildDriver({ getWorkflow: () => workflow, client, cwd: root, ticketModePath: modePath, home: options.home, piAvailable, ...options.herdrTimings ? { timings: options.herdrTimings } : {} });
+  const driver = createBuildDriver({ getWorkflow: () => workflow, client, cwd: root, ticketModePath: modePath, home: options.home, piAvailable, cursorFlavor, ...options.herdrTimings ? { timings: options.herdrTimings } : {} });
   const exit = options.exit ?? ((code) => process.exit(code));
   let leaving = false;
   const onSignal = () => {
@@ -16378,13 +16430,14 @@ async function run(rest, io, options, open2, exec3) {
   const inner = options.herdr ?? createHerdrClient({ env });
   const { client, open: openTabs } = tracked(inner);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
+  const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const progress = (line) => {
     const clean = words(redact(line));
     progressLines.push(clean);
     if (!json) io.out(`${clean}
 `);
   };
-  const opened = await open2({ progress, herdr: client, piAvailable, ticketModePath: options.ticketModePath ?? ticketModePath(), ...options.runner ? { runner: options.runner } : {}, ...options.herdrTimings ? { herdrTimings: options.herdrTimings } : {} });
+  const opened = await open2({ progress, herdr: client, piAvailable, cursorFlavor, ticketModePath: options.ticketModePath ?? ticketModePath(), ...options.runner ? { runner: options.runner } : {}, ...options.herdrTimings ? { herdrTimings: options.herdrTimings } : {} });
   if ("problem" in opened) return emit2({ ok: false, code: opened.code ?? "NO_REPO", text: opened.problem });
   const exit = options.exit ?? ((code) => process.exit(code));
   let leaving = false;

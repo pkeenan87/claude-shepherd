@@ -16,6 +16,7 @@ import { createHerdrClient } from "../herdr/client.js";
 import { findingsData } from "../orchestrator/review-latest.js";
 import type { Workflow } from "../orchestrator/service.js";
 import { redact } from "../redact.js";
+import { probeCursorFlavor } from "../runner/cursor-flavor.js";
 import { piOnPath } from "../runner/pi-path.js";
 import { tracked, words, type OpenSession } from "./build.js";
 import { ticketModePath } from "./build-host.js";
@@ -38,12 +39,13 @@ async function run(rest: string[], io: CliIo, options: CliOptions, open: OpenSes
   const inner = options.herdr ?? createHerdrClient({ env });
   const { client, open: openTabs } = tracked(inner);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
+  const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const progress = (line: string) => {
     const clean = words(redact(line));
     progressLines.push(clean);
     if (!json) io.out(`${clean}\n`);
   };
-  const opened = await open({ progress, herdr: client, piAvailable, ticketModePath: options.ticketModePath ?? ticketModePath(), ...(options.runner ? { runner: options.runner } : {}), ...(options.herdrTimings ? { herdrTimings: options.herdrTimings } : {}) });
+  const opened = await open({ progress, herdr: client, piAvailable, cursorFlavor, ticketModePath: options.ticketModePath ?? ticketModePath(), ...(options.runner ? { runner: options.runner } : {}), ...(options.herdrTimings ? { herdrTimings: options.herdrTimings } : {}) });
   if ("problem" in opened) return emit({ ok: false, code: opened.code ?? "NO_REPO", text: opened.problem });
   const exit = options.exit ?? ((code: number) => process.exit(code));
   let leaving = false;

@@ -1,3 +1,4 @@
+import type { CursorFlavor } from "../agents.js";
 import type { CostRecord } from "../domain.js";
 import type { WorkflowConfig } from "../config.js";
 import type { HerdrClient } from "../herdr/client.js";
@@ -26,6 +27,8 @@ export interface WorkflowOptions {
   ticketModePath?: string;
   /** Whether `pi` can be started (see `WorkflowContext.piAvailable`). */
   piAvailable?: () => boolean;
+  /** Which CLI `cursor-agent` is (see `WorkflowContext.cursorFlavor`). */
+  cursorFlavor?: (command: string) => CursorFlavor;
   /** Home directory the agent logs are looked for under (default: the user's). */
   agentLogHome?: string;
   /** Main Claude Code sessions the hooks have recorded: their logs are the session's own, never an agent tab's or outside chef. */
