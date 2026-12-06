@@ -117,7 +117,10 @@ function fromMicro(micro: number): number {
 function estimateUnknownMicro(record: CostRecord, pricing: PricingRow[]): number | null {
   // Pi's own price for the call, when it gave one, is the next best thing to a pricing row.
   const listed = typeof record.listPriceUsd === "number" && record.listPriceUsd > 0 ? toMicro(record.listPriceUsd) : null;
-  if (record.inputTokens === null && record.outputTokens === null) return listed;
+  const knownTokens = (record.inputTokens ?? 0) + (record.outputTokens ?? 0) + (record.cacheReadTokens ?? 0) + (record.cacheWriteTokens ?? 0);
+  const anyNull = record.inputTokens === null || record.outputTokens === null || record.cacheReadTokens === null || record.cacheWriteTokens === null;
+  // Without any positive known tokens, a missing counter cannot prove $0 spend; fall back to listed or flat unknownCallUsd.
+  if (knownTokens === 0 && anyNull) return listed;
   // Ignore built-in $0 rows (e.g. Cursor's included composer-2) so unknown models never estimate to $0 unless the user explicitly configured a $0 subscription row.
   const rows = pricing.filter(
     (row) =>

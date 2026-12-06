@@ -68,8 +68,9 @@ export function record(
   } = {},
 ): CostRecord {
   const entry = buildCostRecord({ provider, model, phase, taskId, tier, usage, outcome, retries, reason }, ctx.config.pricing, when.at ?? ctx.now(), when.id ?? ctx.id());
-  // Model-free work (a failure before any request) reports zero tokens: that is a known zero charge, not an unknown one.
-  if (usage.input === 0 && usage.output === 0 && (usage.cacheRead ?? 0) === 0 && (usage.cacheWrite ?? 0) === 0 && entry.actualUsd === null) {
+  // Model-free work (a failure before any request) reports all-zero tokens: that is a known zero charge, not an unknown one.
+  // Keep `actualUsd === null` when any counter is missing (`null`), so omitted cache counters are never masked as $0.
+  if (usage.input === 0 && usage.output === 0 && usage.cacheRead === 0 && usage.cacheWrite === 0 && entry.actualUsd === null) {
     entry.actualUsd = 0;
     entry.usageKnown = true;
   }

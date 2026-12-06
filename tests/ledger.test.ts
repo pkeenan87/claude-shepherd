@@ -36,6 +36,24 @@ describe("ledger unknown spend", () => {
     expect(budgetStatus(0, 1000, 0.8)).toBe("ok");
   });
 
+  it("never estimates partial-null zero-token unknown records to $0, and estimates cache-only unknown records from cache tokens", () => {
+    const partialNull = summarize(
+      [
+        record({ id: "p1", inputTokens: null, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null }),
+        record({ id: "p2", inputTokens: 0, outputTokens: null, cacheReadTokens: 0, cacheWriteTokens: 0 }),
+        record({ id: "p3", inputTokens: 0, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null }),
+      ],
+      { pricing, unknownCallUsd: 0.05 },
+    );
+    expect(partialNull.unknownCount).toBe(3);
+    expect(partialNull.unestimatedUnknownCount).toBe(3);
+    expect(partialNull.estimatedUnknownUsd).toBe(0.15);
+
+    const cacheOnly = summarize([record({ id: "c1", inputTokens: null, outputTokens: null, cacheReadTokens: 1_000_000, cacheWriteTokens: null })], { pricing });
+    expect(cacheOnly.unestimatedUnknownCount).toBe(0);
+    expect(cacheOnly.estimatedUnknownUsd).toBe(10); // billed at dearest provider input rate when row has no cacheReadPerMillionUsd
+  });
+
   it("11 unknown no-token classifier rows stay ok and add $0.55 of estimated spend", () => {
     const rows = Array.from({ length: 11 }, (_, i) => record({ id: `c${i}`, tier: "classifier", reason: "classify" }));
     const summary = summarize(rows, { pricing });

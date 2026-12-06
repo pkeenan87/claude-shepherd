@@ -96,6 +96,40 @@ describe("trust prompts", () => {
     expect(tabs[0]!.keys).toEqual([]);
     expect(lines.join("\n")).toMatch(/first-run prompt/);
   });
+
+  it("sleeps between polls when blocked on an unrecognized screen instead of busy-spinning", async () => {
+    const lines: string[] = [];
+    const sleeps: number[] = [];
+    let clock = 0;
+    let reads = 0;
+    const { client, tabs } = fakeHerdrClient({
+      read: () => {
+        reads += 1;
+        return "Sign in to continue...";
+      },
+    });
+    // waitIdle returns immediately (0ms) for `blocked`; only sleep advances the clock until the user resolves it.
+    client.waitIdle = async () => (clock >= READY_NUDGE_MS + 3000 ? { status: "idle", exitCode: null, timedOut: false } : { status: "blocked", exitCode: null, timedOut: false });
+    await openTab({
+      ...base,
+      argv: ["agy"],
+      trust: TRUST_PROMPTS.agy,
+      client,
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+      progress: (text) => lines.push(text),
+      turnTimeoutMs: 60 * 60_000,
+    });
+    expect(tabs[0]!.keys).toEqual([]);
+    // 10 polls of 2000ms (TRUST_LOOK_MS) across READY_NUDGE_MS, plus 1 settle sleep of 3000ms — never a tight spin.
+    expect(reads).toBeLessThanOrEqual(12);
+    expect(sleeps.length).toBeGreaterThanOrEqual(10);
+    expect(sleeps.slice(0, 5)).toEqual([2000, 2000, 2000, 2000, 2000]);
+    expect(lines).toEqual([base.blockedNotice]);
+  });
 });
 
 describe("openTab labels", () => {
