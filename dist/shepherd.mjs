@@ -8247,7 +8247,9 @@ function fromMicro(micro) {
 }
 function estimateUnknownMicro(record2, pricing) {
   const listed = typeof record2.listPriceUsd === "number" && record2.listPriceUsd > 0 ? toMicro(record2.listPriceUsd) : null;
-  if (record2.inputTokens === null && record2.outputTokens === null) return listed;
+  const knownTokens = (record2.inputTokens ?? 0) + (record2.outputTokens ?? 0) + (record2.cacheReadTokens ?? 0) + (record2.cacheWriteTokens ?? 0);
+  const anyNull = record2.inputTokens === null || record2.outputTokens === null || record2.cacheReadTokens === null || record2.cacheWriteTokens === null;
+  if (knownTokens === 0 && anyNull) return listed;
   const rows = pricing.filter(
     (row) => row.provider === record2.provider && !(isBuiltinPriceRow(row) && row.inputPerMillionUsd === 0 && row.outputPerMillionUsd === 0 && (row.cacheReadPerMillionUsd ?? 0) === 0 && (row.cacheWritePerMillionUsd ?? 0) === 0)
   );
@@ -10307,7 +10309,7 @@ function gateBudget(ctx, taskId) {
 }
 function record(ctx, taskId, phase, tier, provider, model, usage2, outcome, retries, reason, when = {}) {
   const entry = buildCostRecord({ provider, model, phase, taskId, tier, usage: usage2, outcome, retries, reason }, ctx.config.pricing, when.at ?? ctx.now(), when.id ?? ctx.id());
-  if (usage2.input === 0 && usage2.output === 0 && (usage2.cacheRead ?? 0) === 0 && (usage2.cacheWrite ?? 0) === 0 && entry.actualUsd === null) {
+  if (usage2.input === 0 && usage2.output === 0 && usage2.cacheRead === 0 && usage2.cacheWrite === 0 && entry.actualUsd === null) {
     entry.actualUsd = 0;
     entry.usageKnown = true;
   }
@@ -11499,7 +11501,9 @@ async function openTab(input) {
         input.progress(`${input.name}: answered its "trust this folder" prompt for ${input.cwd}`);
         break;
       }
-      if (now() - readyAt >= Math.min(READY_NUDGE_MS, readyTimeoutMs)) break;
+      const remaining = Math.min(READY_NUDGE_MS, readyTimeoutMs) - (now() - readyAt);
+      if (remaining <= 0) break;
+      if (look.status === "blocked") await sleep2(Math.min(input.pollMs ?? TRUST_LOOK_MS, remaining));
     }
   }
   let first = earlyReady ?? await client.waitIdle(address, { timeoutMs: Math.max(1e3, Math.min(READY_NUDGE_MS, readyTimeoutMs) - (now() - readyAt)) });

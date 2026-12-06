@@ -173,7 +173,10 @@ export async function openTab(input: OpenTabInput): Promise<Tab> {
         input.progress(`${input.name}: answered its "trust this folder" prompt for ${input.cwd}`);
         break;
       }
-      if (now() - readyAt >= Math.min(READY_NUDGE_MS, readyTimeoutMs)) break;
+      const remaining = Math.min(READY_NUDGE_MS, readyTimeoutMs) - (now() - readyAt);
+      if (remaining <= 0) break;
+      // `waitIdle` returns immediately when status is `blocked` (unlike `timedOut`, which already waited TRUST_LOOK_MS).
+      if (look.status === "blocked") await sleep(Math.min(input.pollMs ?? TRUST_LOOK_MS, remaining));
     }
   }
   let first = earlyReady ?? (await client.waitIdle(address, { timeoutMs: Math.max(1000, Math.min(READY_NUDGE_MS, readyTimeoutMs) - (now() - readyAt)) }));
