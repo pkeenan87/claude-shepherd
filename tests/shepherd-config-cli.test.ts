@@ -298,6 +298,47 @@ describe("shepherd-config CLI", () => {
       expect(r.plans[2]).toMatchObject({ closed: true });
     });
 
+    it("plan-approve approves a draft plan and build-pause pauses an implementing build without a live claim", async () => {
+      await store.create(
+        task("draft", {
+          phase: "AWAITING_PLAN_APPROVAL",
+          plan: {
+            version: 1,
+            createdAt: at,
+            summary: "s",
+            risks: [],
+            acceptance: ["ok"],
+            groups: [{ id: "g1", summary: "g1", files: [], dependsOn: [] }],
+            overlap: [],
+            securitySensitive: false,
+            tickets: [ticket("01")],
+          },
+        }),
+      );
+      store.setActive("task-draft");
+      const before = show(project) as Doc;
+      const draftBefore = before.plans.find((p: Doc) => p.id === "task-draft");
+      expect(draftBefore.approved).toBe(false);
+
+      let out = "";
+      expect(await main(["plan-approve", "--cwd", project, "--id", "task-draft"], (t) => (out += t), () => undefined)).toBe(0);
+      const approved = JSON.parse(out) as Doc;
+      expect(approved.ok).toBe(true);
+      expect(approved.note).toContain("Approved plan v1");
+      expect(approved.plans.find((p: Doc) => p.id === "task-draft").approved).toBe(true);
+      expect(store.load("task-draft")?.approvedVersion).toBe(1);
+
+      // build-pause pauses task-alpha and lifts the build-in-progress marker.
+      store.setActive("task-alpha");
+      store.markBuilding("task-alpha", at);
+      out = "";
+      expect(await main(["build-pause", "--cwd", project, "--id", "task-alpha"], (t) => (out += t), () => undefined)).toBe(0);
+      const paused = JSON.parse(out) as Doc;
+      expect(paused.ok).toBe(true);
+      expect(paused.plans.find((p: Doc) => p.id === "task-alpha").phase).toBe("PAUSED");
+      expect(store.buildInProgress("task-alpha")).toBe(false);
+    });
+
     it("costs: today against the daily budget, the active plan against the task budget, by model and phase", () => {
       const costs = (show(project) as Doc).costs;
       // 1.5 + 0.5 + 2 known today, one unknown call, the January entry is not today's.

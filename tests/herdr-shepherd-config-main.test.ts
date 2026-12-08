@@ -309,4 +309,73 @@ describe("panel main.js wiring", () => {
     expect(panel.catalog.agents).toEqual({ codex: {} });
     expect(panel.busy.has("catalog")).toBe(false);
   });
+
+  it("runShepherdAction launches hc run directly on the clicked machine/root and peeks when requested", async () => {
+    const panel = makePanel();
+    panel.prevTermStatus = new Map();
+    panel.machine = "omarchy";
+    panel.root = "/remote/repo";
+    panel.clis.set("omarchy", {
+      cli: ["/usr/bin/node", "/home/me/.claude/shepherd/panel/shepherd-config.mjs"],
+      shepherd: ["/usr/bin/node", "/home/me/.claude/shepherd/panel/dist/shepherd.mjs"],
+      path: "/usr/local/bin:/usr/bin",
+      resolvedNode: null,
+      plugin: "0.1.13",
+    });
+    herdr.exec.mockResolvedValue({ code: 0, stdout: JSON.stringify({ address: "omarchy/t9" }), stderr: "" });
+    const spawned: Array<(cx: any) => Promise<void>> = [];
+    const cx = { spawn: (fn: any) => { spawned.push(fn); }, notify: NO_WRITE_NOTIFY };
+
+    panel.runShepherdAction("ship", ["ship"], cx, { peek: true });
+    // Even if the user switches spaces immediately, the click target stays captured.
+    panel.machine = null;
+    panel.root = "/local/other";
+    await spawned[0](cx);
+
+    expect(herdr.exec).toHaveBeenCalledWith(
+      "hc",
+      [
+        "run",
+        "--bg",
+        "--json",
+        "--no-notify",
+        "--cwd",
+        "/remote/repo",
+        "--on",
+        "omarchy",
+        "--label",
+        "shepherd.action=ship",
+        "--",
+        "env",
+        "PATH=/usr/local/bin:/usr/bin",
+        "/usr/bin/node",
+        "/home/me/.claude/shepherd/panel/dist/shepherd.mjs",
+        "ship",
+      ],
+      { timeout: 15000 },
+    );
+    expect(herdr.run).toHaveBeenCalledWith("terminal.peek", { terminal: "omarchy/t9" });
+  });
+
+  it("approvePlan and pauseBuild mutate directly through shepherd-config without a Claude session", async () => {
+    const panel = makePanel();
+    panel.machine = null;
+    panel.root = "/repo";
+    panel.clis.set("", { cli: ["/usr/bin/node", "/app/shepherd-config.mjs"], resolvedNode: null, plugin: null });
+    panel.data = { files: { user: { sha256: "abc" } } };
+    panel.syncInputs = () => {};
+    panel.rememberSha = () => {};
+    panel.sha = () => "abc";
+    herdr.exec.mockResolvedValue({ code: 0, stdout: JSON.stringify({ ok: true, note: "Approved plan v1." }), stderr: "" });
+    const spawned: Array<(cx: any) => Promise<void>> = [];
+    const cx = { spawn: (fn: any) => { spawned.push(fn); }, notify: NO_WRITE_NOTIFY };
+
+    panel.approvePlan("task-1", cx);
+    await spawned[0](cx);
+    expect(herdr.exec.mock.calls[0][1]).toEqual(["/app/shepherd-config.mjs", "plan-approve", "--cwd", "/repo", "--id", "task-1"]);
+
+    panel.pauseBuild("task-1", cx);
+    await spawned[1](cx);
+    expect(herdr.exec.mock.calls[1][1]).toEqual(["/app/shepherd-config.mjs", "build-pause", "--cwd", "/repo", "--id", "task-1"]);
+  });
 });
