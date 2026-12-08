@@ -28,6 +28,7 @@ import { buildCommand, BUILD_USAGE, type OpenSession } from "./build.js";
 import { cleanupCommand, cleanupRemoteReason, CLEANUP_USAGE } from "./cleanup.js";
 import { fixCommand, FIX_USAGE, reviewCommand, REVIEW_USAGE } from "./review.js";
 import { herdrInstall, HERDR_INSTALL_USAGE } from "./herdr-install.js";
+import { installSkills, INSTALL_SKILLS_USAGE } from "./install-skills.js";
 import { migrateConfig, MIGRATE_USAGE } from "./migrate-config.js";
 import { approvalReason, PLAN_USAGE, planCommand, plansCommand, taskCommand } from "./plan.js";
 import { shipCommand, shipRemoteReason, SHIP_USAGE } from "./ship.js";
@@ -50,6 +51,7 @@ const USAGE = `Usage:
   shepherd ship [--push | --pr [--draft]] [--base <branch>] [--json]   (branch preflight, PR body, and confirmation-gated push/PR)
   shepherd cleanup [--dry-run] [--worktrees] [--branches] [--plans] [--sessions] [--remote] [--force] [--json]
   shepherd herdr-install [--layout <name>] [--no-dock] [--remote]   (installs the herdr panel into the herdr app; --remote installs the panel CLI into the shepherd home for a remote machine)
+  shepherd install-skills [--dir <path>] [--bin-dir <path>] [--no-bin] [--force] [--uninstall] [--json]   (installs portable shepherd-* skills to ~/.agents/skills/ and a global shepherd CLI shim)
   shepherd statusline-install [--force]   (shows the plan's spend and today's in Claude Code's status line)
   shepherd migrate-config [--force] [--json]   (copies ~/.pi/agent/chef.yaml to ~/.claude/shepherd.yaml, never over an existing one)
 `;
@@ -873,6 +875,11 @@ export async function main(argv: string[], io: CliIo = defaultIo, options: CliOp
       return 0;
     }
     return herdrInstall(rest, io.out, io.err);
+  }
+  if (command === "install-skills") {
+    const json = rest.includes("--json");
+    if (rest.includes("--help") || rest.includes("-h")) return emit(done(INSTALL_SKILLS_USAGE), json, io);
+    return emit(installSkills(rest, { ...(options.home ? { home: options.home } : {}), ...(options.env ? { env: options.env } : {}) }), json, io);
   }
   if (command === "migrate-config") {
     const json = rest.includes("--json");

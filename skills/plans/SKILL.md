@@ -5,7 +5,7 @@ argument-hint: [<name> | close <name> | --all]
 allowed-tools: Bash(shepherd plans:*), Bash(shepherd task:*), Bash(shepherd plan show:*)
 ---
 
-Run `shepherd plans $ARGUMENTS` with the Bash tool and show its output to the user verbatim.
+Run `shepherd plans $ARGUMENTS` and show its output to the user verbatim.
 
 - No argument lists the open tasks (`--all` includes closed ones). A name switches to that task and shows its plan. `close <name>` closes one.
 - If closing is declined because tickets are not built, tell the user and ask whether to close anyway; only then run `shepherd task close <name> --force`.

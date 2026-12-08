@@ -45,10 +45,10 @@ import {
   remoteCliMissing,
   resolveTarget,
   setArgv,
+  shepherdActionArgv,
   splitThinking,
   stripInTarget,
   targetKey,
-  termInTarget,
   ticketsText,
   withThinking,
   writeStillLands,
@@ -273,9 +273,11 @@ export default class ShepherdConfig extends View {
         return { error: "install.json has no `cli` argv array: run `shepherd herdr-install` again." };
       }
       const plugin = typeof json.plugin === "string" && json.plugin ? json.plugin : null;
+      const shepherd = Array.isArray(json.shepherd) && json.shepherd.length > 0 && json.shepherd.every((p) => typeof p === "string" && p.length > 0) ? json.shepherd : null;
+      const savedPath = typeof json.path === "string" && json.path && !json.path.includes("\n") ? json.path : null;
       const prev = this.clis.get(key);
       const resolvedNode = prev && prev.cli?.[0] === cli[0] ? prev.resolvedNode : null;
-      const entry = { cli, resolvedNode, plugin };
+      const entry = { cli, ...(shepherd ? { shepherd } : {}), ...(savedPath ? { path: savedPath } : {}), resolvedNode, plugin };
       this.clis.set(key, entry);
       this.localPlugin = entry.plugin;
       return { entry };
@@ -319,7 +321,14 @@ export default class ShepherdConfig extends View {
     const descriptor = parsed.descriptor;
     const prev = this.clis.get(key);
     const resolvedNode = prev && prev.cli?.[0] === descriptor.cli[0] ? prev.resolvedNode : null;
-    const entry = { cli: descriptor.cli, resolvedNode, plugin: descriptor.plugin ?? null, readAt: Date.now() };
+    const entry = {
+      cli: descriptor.cli,
+      ...(descriptor.shepherd ? { shepherd: descriptor.shepherd } : {}),
+      ...(descriptor.path ? { path: descriptor.path } : {}),
+      resolvedNode,
+      plugin: descriptor.plugin ?? null,
+      readAt: Date.now(),
+    };
     this.clis.set(key, entry);
     return { entry };
   }
@@ -897,39 +906,43 @@ export default class ShepherdConfig extends View {
     });
   }
 
-  sendToSession(commandText, cx) {
-    const foc = focused()?.terminal;
-    const all = (() => { try { return terminals(); } catch { return []; } })();
+  approvePlan(id, cx) {
+    this.mutate("cockpit", (root) => ["plan-approve", "--cwd", root, "--id", id], cx);
+  }
+
+  pauseBuild(id, cx) {
+    this.mutate("cockpit", (root) => ["build-pause", "--cwd", root, ...(id ? ["--id", id] : [])], cx);
+  }
+
+  runShepherdAction(action, args, cx, { peek = false } = {}) {
     const machine = this.machine;
-    const isShepherdChild = (term) => Object.keys(term?.labels ?? {}).some((k) => k.startsWith("shepherd."));
-    const inRepo = (term) => termInTarget(term, machine, this.root);
-    const isClaude = (term) => /claude/i.test(String(term?.program?.name ?? term?.agent ?? ""));
-    const focusedTerm = all.find((term) => term.address === foc);
-    const targetTerm =
-      focusedTerm && isClaude(focusedTerm) && !isShepherdChild(focusedTerm) && inRepo(focusedTerm)
-        ? focusedTerm
-        : all.find((term) => isClaude(term) && !isShepherdChild(term) && inRepo(term) && (term.status === "idle" || term.status === "done"));
-    if (!targetTerm) {
-      notify({
-        title: "Shepherd",
-        body: `No idle Claude Code session found${machine ? ` on ${machine}` : ""} in ${this.root ? this.root.split("/").pop() : "this repo"} for ${commandText}`,
-        level: "warning",
-      });
-      return;
-    }
-    cx.spawn(async () => {
+    const root = this.root;
+    const entry = this.clis.get(machine ?? "") ?? null;
+    if (!root) return;
+    const argv = shepherdActionArgv({ root, machine, entry, action, args });
+    cx.spawn(async (cx) => {
       try {
-        // hc send presses Enter automatically; --if idle refuses to interrupt a working or blocked session.
-        const r = await exec("hc", ["send", "--if", "idle", targetTerm.address, "--", commandText], { timeout: 5000 });
+        const r = await exec("hc", argv, { timeout: 15000 });
         if (r.code !== 0) {
           notify({
-            title: "Shepherd action not sent",
+            title: `Shepherd ${action} failed`,
             body: (r.stderr || r.stdout || `exit ${r.code}`).trim().slice(0, 200),
-            level: "warning",
+            level: "error",
           });
+          return;
         }
+        if (peek) {
+          try {
+            const parsed = JSON.parse(r.stdout || "{}");
+            if (typeof parsed?.address === "string" && parsed.address) {
+              run("terminal.peek", { terminal: parsed.address });
+            }
+          } catch { /* ignore non-json */ }
+        }
+        this.checkSubAgentAlerts(cx);
+        cx.notify();
       } catch (e) {
-        notify({ title: "Shepherd action failed", body: String(e?.message ?? e), level: "error" });
+        notify({ title: `Shepherd ${action} failed`, body: String(e?.message ?? e), level: "error" });
       }
     });
   }
@@ -1247,7 +1260,9 @@ export default class ShepherdConfig extends View {
                 ? "review fix"
                 : term.labels?.["shepherd.ticket-review"]
                   ? `review #${term.labels["shepherd.ticket-review"]}`
-                  : term.name || term.address;
+                  : term.labels?.["shepherd.action"]
+                    ? `shepherd ${term.labels["shepherd.action"]}`
+                    : term.name || term.address;
           return h_flex()
             .id(`subagent-${idx}`)
             .gap(6)
@@ -1274,55 +1289,103 @@ export default class ShepherdConfig extends View {
 
   cockpitBar(current, d, t) {
     const actions = [];
+    const cockpitBusy = this.busy.has("cockpit");
     if (d.planFile) {
       actions.push({ id: "qa-plan", label: "Plan", onClick: () => this.openDoc(d.planFile) });
     }
     if (current) {
       const doneAll = current.ticketsTotal > 0 && current.ticketsDone >= current.ticketsTotal;
-      if (d.liveBuild && !d.buildClaimRunning) {
-        actions.push({ id: "qa-pause", label: "Pause", onClick: (_e, cx) => this.sendToSession("! shepherd build pause", cx) });
+      const needsApproval = current.phase === "AWAITING_PLAN_APPROVAL" && current.approved === false;
+      if (needsApproval) {
+        actions.push({
+          id: "qa-approve",
+          label: "Approve",
+          accent: true,
+          disabled: cockpitBusy,
+          onClick: (_e, cx) => this.approvePlan(current.id, cx),
+        });
+      } else if (d.liveBuild && !d.buildClaimRunning) {
+        actions.push({
+          id: "qa-pause",
+          label: "Pause",
+          disabled: cockpitBusy,
+          onClick: (_e, cx) => this.pauseBuild(current.id, cx),
+        });
       } else if (
         !d.liveBuild &&
-        (current.phase === "AWAITING_PLAN_APPROVAL" || current.phase === "PAUSED" || (current.phase === "IMPLEMENTING" && !doneAll))
+        ((current.phase === "AWAITING_PLAN_APPROVAL" && current.approved !== false) ||
+          current.phase === "PAUSED" ||
+          (current.phase === "IMPLEMENTING" && !doneAll))
       ) {
-        actions.push({ id: "qa-build", label: current.phase === "PAUSED" ? "Resume" : "Build", accent: true, onClick: (_e, cx) => this.sendToSession("/shepherd:build", cx) });
+        actions.push({
+          id: "qa-build",
+          label: current.phase === "PAUSED" ? "Resume" : "Build",
+          accent: true,
+          onClick: (_e, cx) => this.runShepherdAction("build", ["build"], cx),
+        });
       }
       if (doneAll || current.phase === "REVIEWING") {
-        actions.push({ id: "qa-review", label: "Review", accent: true, onClick: (_e, cx) => this.sendToSession("/shepherd:review", cx) });
+        actions.push({
+          id: "qa-review",
+          label: "Review",
+          accent: !d.latestReviewFile || d.reviewPassed === false,
+          onClick: (_e, cx) => this.runShepherdAction("review", ["review"], cx),
+        });
       }
       if (d.latestReviewFile) {
         actions.push({ id: "qa-vrev", label: "Report", onClick: () => this.openDoc(d.latestReviewFile) });
       }
+      if (d.latestReviewFile && (d.reviewFindings > 0 || d.reviewPassed === false)) {
+        actions.push({
+          id: "qa-fix",
+          label: "Fix",
+          onClick: (_e, cx) => this.runShepherdAction("fix", ["fix", "--tab"], cx),
+        });
+      }
       if (doneAll) {
-        actions.push({ id: "qa-ship", label: "Ship", onClick: (_e, cx) => this.sendToSession("/shepherd:ship", cx) });
+        actions.push({
+          id: "qa-ship",
+          label: "Ship",
+          onClick: (_e, cx) => this.runShepherdAction("ship", ["ship"], cx, { peek: true }),
+        });
       }
     }
-    actions.push({ id: "qa-clean", label: "Cleanup", onClick: (_e, cx) => this.sendToSession("/shepherd:cleanup", cx) });
+    actions.push({
+      id: "qa-clean",
+      label: "Cleanup",
+      onClick: (_e, cx) => this.runShepherdAction("cleanup", ["cleanup", "--dry-run"], cx, { peek: true }),
+    });
 
     const ctxPill = formatCtxPill(d.sessionContext);
-    return h_flex()
+    const note = this.noteLine("cockpit", t);
+    return v_flex()
       .id("cockpit-bar")
       .gap(4)
       .px(10)
       .py(5)
-      .flex_wrap()
-      .items_center()
       .border_b(1)
       .border_color(t.border)
-      .children(actions.map((a) => this.button(a.id, a.label, t, { selected: false, disabled: false, accent: a.accent, onClick: a.onClick })))
-      .child(div().flex_1())
-      .when(!!ctxPill, (el) =>
-        el.child(
-          div()
-            .px(5)
-            .py(1)
-            .rounded(4)
-            .bg(t.raised)
-            .text_size(10)
-            .text_color(d.sessionContext.warm ? t.done : t.working)
-            .child(ctxPill),
-        ),
-      );
+      .child(
+        h_flex()
+          .gap(4)
+          .flex_wrap()
+          .items_center()
+          .children(actions.map((a) => this.button(a.id, a.label, t, { selected: false, disabled: !!a.disabled, accent: a.accent, onClick: a.onClick })))
+          .child(div().flex_1())
+          .when(!!ctxPill, (el) =>
+            el.child(
+              div()
+                .px(5)
+                .py(1)
+                .rounded(4)
+                .bg(t.raised)
+                .text_size(10)
+                .text_color(d.sessionContext.warm ? t.done : t.working)
+                .child(ctxPill),
+            ),
+          ),
+      )
+      .when(!!note, (el) => el.child(note));
   }
 
   // ---- expandable interactive ticket progress board

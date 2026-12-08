@@ -10,4 +10,4 @@ Run `shepherd status --json` and `shepherd plans` (if there are multiple open ta
 - **Review & build state**: whether a build is actively running, or if review passed / has open findings.
 - **Spend & budget**: task spend vs limit, today's spend across all repos vs limit, API-equivalent savings if subscription-billed agents were used, and soft/hard budget warnings.
 - **Session context**: token count and prompt-cache warmth (`warm` vs `cold`) when available.
-- **Suggested next command**: `/shepherd:plan`, `/shepherd:build`, `/shepherd:review`, `/shepherd:ship`, or `/shepherd:cleanup`.
+- **Suggested next step**: plan, build, review, ship, or cleanup (via the Herdr panel or `shepherd` CLI / skills).

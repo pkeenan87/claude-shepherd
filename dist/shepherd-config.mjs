@@ -9286,6 +9286,48 @@ function stateText(state) {
   return `building, ${finished} of ${total} tickets done`;
 }
 
+// src/orchestrator/plan.ts
+function assertGraph(groups) {
+  const ids = /* @__PURE__ */ new Set();
+  for (const group of groups) {
+    if (ids.has(group.id)) throw new WorkflowError("PLAN_INVALID", `Duplicate task group id ${group.id}.`);
+    ids.add(group.id);
+  }
+  waves(groups);
+}
+function waves(groups) {
+  const pending = groups.map((group) => ({ ...group }));
+  const done2 = /* @__PURE__ */ new Set();
+  const ordered = [];
+  while (pending.length > 0) {
+    const ready = pending.filter((group) => group.dependsOn.every((dep) => done2.has(dep)));
+    if (ready.length === 0) throw new WorkflowError("PLAN_CYCLE", "The task graph contains a cycle or a missing dependency.");
+    ordered.push(ready);
+    for (const group of ready) {
+      done2.add(group.id);
+      const index = pending.findIndex((item) => item.id === group.id);
+      pending.splice(index, 1);
+    }
+  }
+  return ordered;
+}
+
+// src/orchestrator/planning.ts
+async function freezeApproval(ctx, state) {
+  const plan = state.plan;
+  const body = `${JSON.stringify(plan, null, 2)}
+`;
+  ctx.store.writeOnceText(state.taskId, `plan.v${plan.version}.approved.json`, body);
+  const at = iso(ctx);
+  return ctx.store.update(state.taskId, "plan approved", (task) => ({
+    ...task,
+    approvedVersion: task.plan?.version,
+    lastApprovedVersion: Math.max(task.plan?.version ?? 0, task.lastApprovedVersion ?? 0),
+    approvedAt: at,
+    updatedAt: at
+  }));
+}
+
 // src/review/risk.ts
 var MIN_RISK = 5;
 var SCORE_RULES = [
@@ -9487,6 +9529,7 @@ function planView(task, active2, spend) {
     name: displayName(task),
     state: stateText(task),
     phase: task.phase,
+    approved: Boolean(task.plan && task.approvedVersion === task.plan.version),
     closed: isClosed(task),
     active: task.taskId === active2,
     ticketsDone: runs.filter((run) => run.status === "done").length,
@@ -9655,6 +9698,8 @@ function show(cwd) {
     liveBuild: activeTaskObj ? Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId) || ctx.store.buildInProgress(activeTaskObj.taskId)) : false,
     planFile: findPlanFile(commonRoot, ctx.store, activeTaskObj),
     latestReviewFile: findLatestReviewFile(ctx.store, activeTaskObj),
+    reviewPassed: activeTaskObj?.review ? activeTaskObj.review.passed : null,
+    reviewFindings: activeTaskObj?.review ? activeTaskObj.review.findings.length + (activeTaskObj.review.modelReview?.findings.length ?? 0) + (activeTaskObj.review.carried?.length ?? 0) : 0,
     sessionContext: latestSessionContext(shepherd, config, now),
     costs: {
       today: scopeView(todayRecords.length > 0 ? todayRecords : recordsForDay(records, now, dayKey), config.budgets.dailyUsd, config),
@@ -9963,6 +10008,40 @@ async function planClose(cwd, id, force = false) {
   }
   return { ...show(cwd), ok: true };
 }
+async function planApprove(cwd, id) {
+  const ctx = contextFor(cwd, effective(cwd).config);
+  const task = listTasks(ctx).find((item) => item.taskId === id);
+  if (!task) return refuse(`No plan with id ${id}`);
+  if (task.phase !== "AWAITING_PLAN_APPROVAL" || !task.plan) {
+    return refuse(`${displayName(task)} has no draft waiting for approval.`);
+  }
+  const version = task.plan.version;
+  if (task.approvedVersion === version) {
+    return { ...show(cwd), ok: true, note: `Plan v${version} is already approved.` };
+  }
+  assertGraph(task.plan.groups);
+  await freezeApproval(ctx, task);
+  return { ...show(cwd), ok: true, note: `Approved plan v${version}.` };
+}
+async function buildPause(cwd, id) {
+  const ctx = contextFor(cwd, effective(cwd).config);
+  const targetId = id ?? ctx.store.readActive();
+  const task = targetId ? listTasks(ctx).find((item) => item.taskId === targetId) : void 0;
+  if (!task) return refuse("No active plan to pause.");
+  const name = displayName(task);
+  if (ctx.store.liveBuildClaim(task.taskId)) {
+    return refuse(`A build process is currently running for ${name}; wait for the current ticket or stop it first.`);
+  }
+  ctx.store.clearBuilding(task.taskId);
+  if (task.phase === "IMPLEMENTING") {
+    await ctx.store.update(task.taskId, "build paused", (current) => ({
+      ...move(current, "PAUSED", iso(ctx), "paused by user"),
+      ...current.build ? { build: { ...current.build, currentTicket: void 0, chunkStartedAt: void 0 } } : {}
+    }));
+    return { ...show(cwd), ok: true, note: `Paused build for ${name}.` };
+  }
+  return { ...show(cwd), ok: true, note: `Cleared build marker for ${name}.` };
+}
 async function agentModels(options = {}) {
   return await discoverAgentModels(options);
 }
@@ -9975,7 +10054,9 @@ var USAGE = `Usage:
   shepherd-config agent-models  [--agent <name>] [--refresh] [--cwd <dir>]
   shepherd-config cursor-models
   shepherd-config plan-activate --cwd <dir> --id <plan id>
+  shepherd-config plan-approve  --cwd <dir> --id <plan id>
   shepherd-config plan-close    --cwd <dir> --id <plan id> [--force]
+  shepherd-config build-pause   --cwd <dir> [--id <plan id>]
 
 Prints one JSON document on stdout: { "ok": true, ... } or { "ok": false, "error": "..." }.
 A refused request is reported inside it (exit 0); the exit status is nonzero only for a usage error.`;
@@ -10001,7 +10082,7 @@ function authFetch(cwd, baseUrl) {
   }
   return (input, init) => fetch(input, { ...init, headers: { ...init?.headers, authorization: `Bearer ${key}` } });
 }
-var COMMANDS = ["show", "set", "local-add", "local-remove", "local-detect", "agent-models", "cursor-models", "plan-activate", "plan-close"];
+var COMMANDS = ["show", "set", "local-add", "local-remove", "local-detect", "agent-models", "cursor-models", "plan-activate", "plan-approve", "plan-close", "build-pause"];
 async function main(argv, out = (t) => process.stdout.write(t), err = (t) => process.stderr.write(t)) {
   const [command, ...rest] = argv;
   const usage = (message) => {
@@ -10058,9 +10139,14 @@ ${USAGE}
       case "cursor-models":
         return print(await cursorModels());
       case "plan-activate":
+      case "plan-approve":
       case "plan-close":
         if (!id) return usage(`${command} needs --id`);
-        return print(command === "plan-activate" ? await planActivate(cwd, id) : await planClose(cwd, id, rest.includes("--force")));
+        return print(
+          command === "plan-activate" ? await planActivate(cwd, id) : command === "plan-approve" ? await planApprove(cwd, id) : await planClose(cwd, id, rest.includes("--force"))
+        );
+      case "build-pause":
+        return print(await buildPause(cwd, id));
     }
   } catch (error) {
     return print(refuse(messageOf2(error)));

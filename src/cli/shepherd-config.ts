@@ -18,7 +18,10 @@ import { MODEL_KEYS, configPaths, displayPath, loadConfig, normalizeReviewerSpec
 import { budgetStatusFor, makeDayKey, recordsForDay, summarize, unpricedModels, type SpendBucket } from "../cost/ledger.js";
 import { ticketDifficulty, type CostRecord, type TaskState } from "../domain.js";
 import { reviewLabel } from "../orchestrator/build.js";
-import type { WorkflowContext } from "../orchestrator/context.js";
+import { iso, type WorkflowContext } from "../orchestrator/context.js";
+import { move } from "../orchestrator/machine.js";
+import { assertGraph } from "../orchestrator/plan.js";
+import { freezeApproval } from "../orchestrator/planning.js";
 import { closeTask, displayName, isClosed, listTasks, stateText, unfinishedTasks } from "../orchestrator/tasks.js";
 import { contextMismatch, probeLocalContext, serverOrigin } from "../providers/local-context.js";
 import { containsSecret, redact } from "../redact.js";
@@ -181,6 +184,7 @@ interface PlanView {
   name: string;
   state: string;
   phase: string;
+  approved: boolean;
   closed: boolean;
   active: boolean;
   ticketsDone: number;
@@ -204,6 +208,7 @@ function planView(task: TaskState, active: string | undefined, spend: SpendBucke
     name: displayName(task),
     state: stateText(task),
     phase: task.phase,
+    approved: Boolean(task.plan && task.approvedVersion === task.plan.version),
     closed: isClosed(task),
     active: task.taskId === active,
     ticketsDone: runs.filter((run) => run.status === "done").length,
@@ -391,6 +396,10 @@ export function show(cwd: string): Json {
     liveBuild: activeTaskObj ? Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId) || ctx.store.buildInProgress(activeTaskObj.taskId)) : false,
     planFile: findPlanFile(commonRoot, ctx.store, activeTaskObj),
     latestReviewFile: findLatestReviewFile(ctx.store, activeTaskObj),
+    reviewPassed: activeTaskObj?.review ? activeTaskObj.review.passed : null,
+    reviewFindings: activeTaskObj?.review
+      ? activeTaskObj.review.findings.length + (activeTaskObj.review.modelReview?.findings.length ?? 0) + (activeTaskObj.review.carried?.length ?? 0)
+      : 0,
     sessionContext: latestSessionContext(shepherd, config, now),
     costs: {
       today: scopeView(todayRecords.length > 0 ? todayRecords : recordsForDay(records, now, dayKey), config.budgets.dailyUsd, config),
@@ -768,6 +777,44 @@ export async function planClose(cwd: string, id: string, force = false): Promise
   return { ...show(cwd), ok: true };
 }
 
+/** Approves a draft plan directly from the Herdr panel (a human click is the approval, no host hook needed). */
+export async function planApprove(cwd: string, id: string): Promise<Json> {
+  const ctx = contextFor(cwd, effective(cwd).config);
+  const task = listTasks(ctx).find((item) => item.taskId === id);
+  if (!task) return refuse(`No plan with id ${id}`);
+  if (task.phase !== "AWAITING_PLAN_APPROVAL" || !task.plan) {
+    return refuse(`${displayName(task)} has no draft waiting for approval.`);
+  }
+  const version = task.plan.version;
+  if (task.approvedVersion === version) {
+    return { ...show(cwd), ok: true, note: `Plan v${version} is already approved.` };
+  }
+  assertGraph(task.plan.groups);
+  await freezeApproval(ctx, task);
+  return { ...show(cwd), ok: true, note: `Approved plan v${version}.` };
+}
+
+/** Pauses an interrupted or between-tickets build and lifts the build-in-progress guard directly from the panel. */
+export async function buildPause(cwd: string, id?: string): Promise<Json> {
+  const ctx = contextFor(cwd, effective(cwd).config);
+  const targetId = id ?? ctx.store.readActive();
+  const task = targetId ? listTasks(ctx).find((item) => item.taskId === targetId) : undefined;
+  if (!task) return refuse("No active plan to pause.");
+  const name = displayName(task);
+  if (ctx.store.liveBuildClaim(task.taskId)) {
+    return refuse(`A build process is currently running for ${name}; wait for the current ticket or stop it first.`);
+  }
+  ctx.store.clearBuilding(task.taskId);
+  if (task.phase === "IMPLEMENTING") {
+    await ctx.store.update(task.taskId, "build paused", (current) => ({
+      ...move(current, "PAUSED", iso(ctx), "paused by user"),
+      ...(current.build ? { build: { ...current.build, currentTicket: undefined, chunkStartedAt: undefined } } : {}),
+    }));
+    return { ...show(cwd), ok: true, note: `Paused build for ${name}.` };
+  }
+  return { ...show(cwd), ok: true, note: `Cleared build marker for ${name}.` };
+}
+
 // ---------------------------------------------------------------- command line
 
 /** Discovers live + curated 2026 models for every built-in agent (or one `--agent`), plus Pi pricing catalog models. */
@@ -784,7 +831,9 @@ const USAGE = `Usage:
   shepherd-config agent-models  [--agent <name>] [--refresh] [--cwd <dir>]
   shepherd-config cursor-models
   shepherd-config plan-activate --cwd <dir> --id <plan id>
+  shepherd-config plan-approve  --cwd <dir> --id <plan id>
   shepherd-config plan-close    --cwd <dir> --id <plan id> [--force]
+  shepherd-config build-pause   --cwd <dir> [--id <plan id>]
 
 Prints one JSON document on stdout: { "ok": true, ... } or { "ok": false, "error": "..." }.
 A refused request is reported inside it (exit 0); the exit status is nonzero only for a usage error.`;
@@ -815,7 +864,7 @@ function authFetch(cwd: string, baseUrl: string): typeof fetch | undefined {
   return (input, init) => fetch(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), authorization: `Bearer ${key}` } });
 }
 
-const COMMANDS = ["show", "set", "local-add", "local-remove", "local-detect", "agent-models", "cursor-models", "plan-activate", "plan-close"];
+const COMMANDS = ["show", "set", "local-add", "local-remove", "local-detect", "agent-models", "cursor-models", "plan-activate", "plan-approve", "plan-close", "build-pause"];
 
 /** Runs the CLI. Returns the exit code; output goes through `out` / `err` so tests need no process. */
 export async function main(argv: string[], out: (text: string) => void = (t) => process.stdout.write(t), err: (text: string) => void = (t) => process.stderr.write(t)): Promise<number> {
@@ -871,9 +920,18 @@ export async function main(argv: string[], out: (text: string) => void = (t) => 
       case "cursor-models":
         return print(await cursorModels());
       case "plan-activate":
+      case "plan-approve":
       case "plan-close":
         if (!id) return usage(`${command} needs --id`);
-        return print(command === "plan-activate" ? await planActivate(cwd, id) : await planClose(cwd, id, rest.includes("--force")));
+        return print(
+          command === "plan-activate"
+            ? await planActivate(cwd, id)
+            : command === "plan-approve"
+              ? await planApprove(cwd, id)
+              : await planClose(cwd, id, rest.includes("--force")),
+        );
+      case "build-pause":
+        return print(await buildPause(cwd, id));
     }
   } catch (error) {
     return print(refuse(messageOf(error)));

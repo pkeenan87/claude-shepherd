@@ -32,6 +32,8 @@ export interface HerdrInstallOptions {
 
 const EDITOR_ONLY = ["gpui-kit.d.ts", "jsconfig.json"];
 const CLI_FILE = "shepherd-config.mjs";
+const SHEPHERD_FILE = "shepherd.mjs";
+const TICKET_MODE_FILE = "ticket-mode.mjs";
 
 /** The plugin's version from `<root>/.claude-plugin/plugin.json`; undefined when missing or unreadable. Never throws. */
 export function pluginVersion(root: string): string | undefined {
@@ -62,6 +64,19 @@ function savedPath(): string | undefined {
   return process.env.PATH && !process.env.PATH.includes("\n") ? process.env.PATH : undefined;
 }
 
+function copyShepherdBundles(root: string, baseDir: string): string | undefined {
+  const shepherdSrc = path.join(root, "dist", SHEPHERD_FILE);
+  if (!existsSync(shepherdSrc)) return undefined;
+  const distDir = path.join(baseDir, "dist");
+  rmSync(distDir, { recursive: true, force: true });
+  mkdirSync(distDir, { recursive: true });
+  const shepherdDest = path.join(distDir, SHEPHERD_FILE);
+  copyFileSync(shepherdSrc, shepherdDest);
+  const ticketSrc = path.join(root, "dist", TICKET_MODE_FILE);
+  if (existsSync(ticketSrc)) copyFileSync(ticketSrc, path.join(distDir, TICKET_MODE_FILE));
+  return shepherdDest;
+}
+
 export function herdrInstall(args: string[], out: (text: string) => void, err: (text: string) => void, options: HerdrInstallOptions = {}): number {
   const root = options.root ?? findRoot();
 
@@ -77,12 +92,20 @@ export function herdrInstall(args: string[], out: (text: string) => void, err: (
     mkdirSync(panelDir, { recursive: true });
     const target = path.join(panelDir, CLI_FILE);
     copyFileSync(bundle, target);
+    const shepherdTarget = copyShepherdBundles(root, panelDir);
     const plugin = pluginVersion(root);
     const saved = savedPath();
+    const node = nodeBin(options);
     atomicWrite(
       path.join(home, "panel-cli.json"),
       JSON.stringify(
-        { version: 1, ...(plugin ? { plugin } : {}), cli: [nodeBin(options), target], ...(saved ? { path: saved } : {}) },
+        {
+          version: 1,
+          ...(plugin ? { plugin } : {}),
+          cli: [node, target],
+          ...(shepherdTarget ? { shepherd: [node, shepherdTarget] } : {}),
+          ...(saved ? { path: saved } : {}),
+        },
         null,
         2,
       ) + "\n",
@@ -112,13 +135,15 @@ export function herdrInstall(args: string[], out: (text: string) => void, err: (
   // The mod is a few files: copy them over a clean folder so a file removed from the plugin does not linger.
   // gpui-kit.d.ts and jsconfig.json are editor types for working on the mod; the installed mod does not need them.
   for (const name of ["main.js", "lib.js", "link.js", "edit.js", "mod.json", CLI_FILE, ...EDITOR_ONLY]) rmSync(path.join(target, name), { force: true });
+  rmSync(path.join(target, "dist"), { recursive: true, force: true });
   cpSync(source, target, { recursive: true, filter: (file) => !EDITOR_ONLY.includes(path.basename(file)) });
   copyFileSync(bundle, path.join(target, CLI_FILE));
+  const shepherdTarget = copyShepherdBundles(root, target);
   // Record the running Node binary (`process.execPath`) so GUI apps on macOS (launchd minimal PATH, nvm/fnm/mise/Homebrew)
   // can launch the panel CLI without relying on shell PATH; also save PATH so model discovery finds installed agent CLIs.
   const plugin = pluginVersion(root);
   const saved = savedPath();
-  writeInstallJson(target, plugin, saved, nodeBin(options));
+  writeInstallJson(target, plugin, saved, nodeBin(options), shepherdTarget);
   out(`shepherd-config mod installed in ${target}\n`);
   const viewerSource = path.join(root, "herdr", "shepherd-viewer");
   if (existsSync(viewerSource)) {
@@ -134,9 +159,18 @@ export function herdrInstall(args: string[], out: (text: string) => void, err: (
   return 0;
 }
 
-function writeInstallJson(target: string, plugin: string | undefined, saved: string | undefined, nodeBin: string): void {
+function writeInstallJson(target: string, plugin: string | undefined, saved: string | undefined, nodeBin: string, shepherdTarget?: string): void {
   atomicWrite(
     path.join(target, "install.json"),
-    JSON.stringify({ cli: [nodeBin, path.join(target, CLI_FILE)], ...(plugin ? { plugin } : {}), ...(saved ? { path: saved } : {}) }, null, 2) + "\n",
+    JSON.stringify(
+      {
+        cli: [nodeBin, path.join(target, CLI_FILE)],
+        ...(shepherdTarget ? { shepherd: [nodeBin, shepherdTarget] } : {}),
+        ...(plugin ? { plugin } : {}),
+        ...(saved ? { path: saved } : {}),
+      },
+      null,
+      2,
+    ) + "\n",
   );
 }

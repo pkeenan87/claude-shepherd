@@ -255,4 +255,79 @@ describe("panel click-time writes and stale loads (ticket 03)", () => {
     expect(H().stripInTarget({ address: "omarchy/t7" }, "omarchy", null)).toBe(true);
     expect(H().stripInTarget({ address: "t7" }, "omarchy", null)).toBe(false);
   });
+
+  it("builds direct hc run argvs for shepherd actions (local, remote, saved PATH, and fallback)", () => {
+    const argv = (H() as any).shepherdActionArgv({
+      root: "/repo",
+      machine: null,
+      entry: { shepherd: ["/usr/bin/node", "/mods/dist/shepherd.mjs"], path: "/opt/bin:/usr/bin", resolvedNode: null },
+      action: "build",
+      args: ["build"],
+    });
+    expect(argv).toEqual([
+      "run",
+      "--bg",
+      "--json",
+      "--no-notify",
+      "--cwd",
+      "/repo",
+      "--label",
+      "shepherd.action=build",
+      "--",
+      "env",
+      "PATH=/opt/bin:/usr/bin",
+      "/usr/bin/node",
+      "/mods/dist/shepherd.mjs",
+      "build",
+    ]);
+
+    const remoteArgv = (H() as any).shepherdActionArgv({
+      root: "/remote/repo",
+      machine: "omarchy",
+      entry: { shepherd: ["/usr/bin/node", "/home/me/.claude/shepherd/panel/dist/shepherd.mjs"], resolvedNode: "/nvm/node" },
+      action: "review",
+      args: ["review"],
+    });
+    expect(remoteArgv).toEqual([
+      "run",
+      "--bg",
+      "--json",
+      "--no-notify",
+      "--cwd",
+      "/remote/repo",
+      "--on",
+      "omarchy",
+      "--label",
+      "shepherd.action=review",
+      "--",
+      "/nvm/node",
+      "/home/me/.claude/shepherd/panel/dist/shepherd.mjs",
+      "review",
+    ]);
+
+    const fallback = (H() as any).shepherdActionArgv({
+      root: "/repo",
+      machine: null,
+      entry: null,
+      action: "ship",
+      args: ["ship"],
+    });
+    expect(fallback.slice(-2)).toEqual(["shepherd", "ship"]);
+  });
+
+  it("preserves optional shepherd argv and path in parseCliDescriptor and remoteCliOutcome", () => {
+    const raw = JSON.stringify({
+      version: 1,
+      plugin: "0.1.13",
+      cli: ["/usr/bin/node", "/home/me/.claude/shepherd/panel/shepherd-config.mjs"],
+      shepherd: ["/usr/bin/node", "/home/me/.claude/shepherd/panel/dist/shepherd.mjs"],
+      path: "/usr/local/bin:/usr/bin",
+    });
+    const out = H().remoteCliOutcome("omarchy", { code: 0, stdout: raw, stderr: "" });
+    expect(out.descriptor).toMatchObject({
+      cli: ["/usr/bin/node", "/home/me/.claude/shepherd/panel/shepherd-config.mjs"],
+      shepherd: ["/usr/bin/node", "/home/me/.claude/shepherd/panel/dist/shepherd.mjs"],
+      path: "/usr/local/bin:/usr/bin",
+    });
+  });
 });

@@ -181,7 +181,11 @@ export function parseCliDescriptor(raw) {
     if (typeof part !== "string" || !part.startsWith("/")) return { error: "panel-cli.json cli entries must be strings starting with /." };
   }
   const out = { cli };
+  if (Array.isArray(json.shepherd) && json.shepherd.length > 0 && json.shepherd.every((part) => typeof part === "string" && part.startsWith("/"))) {
+    out.shepherd = json.shepherd;
+  }
   if (typeof json.plugin === "string" && json.plugin) out.plugin = json.plugin;
+  if (typeof json.path === "string" && json.path && !json.path.includes("\n")) out.path = json.path;
   return out;
 }
 
@@ -222,7 +226,39 @@ export function remoteCliOutcome(machine, res, { throwDetail = "", machineLayout
   if (res.code !== 0 || !res.stdout || !res.stdout.trim()) return { error: remoteCliMissing(machine) };
   const parsed = parseCliDescriptor(res.stdout);
   if (parsed.error) return { error: `${machine}: ${parsed.error}` };
-  return { descriptor: { cli: parsed.cli, plugin: parsed.plugin ?? null } };
+  return {
+    descriptor: {
+      cli: parsed.cli,
+      ...(parsed.shepherd ? { shepherd: parsed.shepherd } : {}),
+      plugin: parsed.plugin ?? null,
+      ...(parsed.path ? { path: parsed.path } : {}),
+    },
+  };
+}
+
+// Builds the `hc` argv to run a shepherd command directly in a paneless herdr sub-agent (no Claude Code session needed).
+export function shepherdActionArgv({ root, machine = null, entry = null, action, args = [] }) {
+  const cmd =
+    Array.isArray(entry?.shepherd) && entry.shepherd.length > 0
+      ? [entry.resolvedNode || entry.shepherd[0], ...entry.shepherd.slice(1)]
+      : ["shepherd"];
+  const child =
+    typeof entry?.path === "string" && entry.path && !entry.path.includes("\n")
+      ? ["env", `PATH=${entry.path}`, ...cmd, ...args]
+      : [...cmd, ...args];
+  return [
+    "run",
+    "--bg",
+    "--json",
+    "--no-notify",
+    "--cwd",
+    root,
+    ...(machine ? ["--on", machine] : []),
+    "--label",
+    `shepherd.action=${action}`,
+    "--",
+    ...child,
+  ];
 }
 
 // A write is captured at click time (not re-read when the CLI is exec'd): the machine/root/entry a click ran

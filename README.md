@@ -41,6 +41,16 @@ claude --plugin-dir ./claude-shepherd
 
 The plugin ships its built CLI (`dist/shepherd.mjs`, with `yaml` bundled in) and the Pi worker (`dist/ticket-mode.mjs`), so an install needs no `npm install`. Its hooks (`Stop`, `UserPromptSubmit`, `PreToolUse` on Bash) and the `bin/shepherd` command come with it; check with `claude plugin validate .` from the checkout.
 
+### Using Shepherd with Cursor, Antigravity, Codex, or any terminal (portable skills)
+
+You do not need a separate Cursor or Antigravity plugin. Install the portable `shepherd-*` skills into `~/.agents/skills/` and a standalone `shepherd` CLI shim into `~/.local/bin/shepherd`:
+
+```bash
+shepherd install-skills
+```
+
+(From a checkout: `node dist/shepherd.mjs install-skills`.) Cursor (`cursor-agent`), Claude Code, Antigravity (`agy`), and Codex all discover `~/.agents/skills/` natively, exposing `/shepherd-plan`, `/shepherd-build`, `/shepherd-review`, `/shepherd-ship`, `/shepherd-cleanup`, `/shepherd-cost`, `/shepherd-plans`, and `/shepherd-status` from one shared skill set. Run `shepherd install-skills --uninstall` to remove them.
+
 ## First run
 
 Your settings live in `~/.claude/shepherd.yaml`, for every project. Every setting has a default, so the file is optional. To start from the commented template:
@@ -117,9 +127,9 @@ From a plain terminal, run the same with node and the plugin's folder: `node <th
 "ctrl-shift-g": {"command": "layout.toggle", "args": {"id": "shepherd"}}
 ```
 
-The install copies the mod and the bundled panel CLI into `<herdr app home>/mods/shepherd-config/` and writes `install.json` naming that copy, so the panel does not depend on where the plugin lives (its folder changes on every update). The panel's CLI (`shepherd-config show|set|local-add|local-remove|local-detect|cursor-models|plan-activate|plan-close`) prints one JSON document per command; `set` refuses a stale file (`--expect <sha256>`) and anything that looks like a secret.
+The install copies the mod, the bundled panel CLI, and the `shepherd` CLI bundles (`dist/shepherd.mjs`, `dist/ticket-mode.mjs`) into `<herdr app home>/mods/shepherd-config/` and writes `install.json` naming those copies, so the panel does not depend on where the plugin lives (its folder changes on every update). The panel's Quick Actions bar (`Approve`, `Build`, `Pause`, `Review`, `Fix`, `Ship`, `Cleanup`) runs `shepherd` directly via `hc run` or `shepherd-config` on the focused space's machine — no Claude Code session required. The panel's CLI (`shepherd-config show|set|local-add|local-remove|local-detect|cursor-models|plan-activate|plan-approve|plan-close|build-pause`) prints one JSON document per command; `set` refuses a stale file (`--expect <sha256>`) and anything that looks like a secret.
 
-**Remote machines.** A focused herdr space on another machine (run `hc machine ls` to see them) makes the panel follow that machine: it runs git and the panel CLI there, shows that machine's repo, plans, costs and sub-agents, sends quick actions to an idle Claude Code session on that machine, and opens the plan and review files in shepherd-viewer on that machine. Set it up once per remote machine, where Claude Code with the shepherd plugin and Node 22 are installed:
+**Remote machines.** A focused herdr space on another machine (run `hc machine ls` to see them) makes the panel follow that machine: it runs git, the panel CLI, and quick actions (`Approve`, `Build`, `Review`, `Fix`, `Ship`, `Cleanup`) there, shows that machine's repo, plans, costs and sub-agents, and opens the plan and review files in shepherd-viewer on that machine. Set it up once per remote machine, where Node 22+ is installed:
 
 ```bash
 ! shepherd herdr-install --remote

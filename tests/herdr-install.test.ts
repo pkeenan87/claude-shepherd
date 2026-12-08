@@ -37,12 +37,14 @@ describe("shepherd herdr-install", () => {
     const { code, out } = await install(appHome, "--no-dock");
     expect(code).toBe(0);
     expect(out).toContain(`shepherd-config mod installed in ${mod}`);
-    expect(readdirSync(mod).sort()).toEqual(["install.json", "lib.js", "link.js", "main.js", "mod.json", "shepherd-config.mjs"]);
+    expect(readdirSync(mod).sort()).toEqual(["dist", "install.json", "lib.js", "link.js", "main.js", "mod.json", "shepherd-config.mjs"]);
     expect(JSON.parse(readFileSync(path.join(mod, "mod.json"), "utf8"))).toMatchObject({ place: "right", size: 360, focusable: true });
     expect(existsSync(path.join(appHome, "mods", "shepherd-viewer", "main.js"))).toBe(true);
-    const installed = JSON.parse(readFileSync(path.join(mod, "install.json"), "utf8")) as { cli: string[]; path?: string };
+    const installed = JSON.parse(readFileSync(path.join(mod, "install.json"), "utf8")) as { cli: string[]; shepherd?: string[]; path?: string };
     const cli = installed.cli;
     expect(cli).toEqual([process.execPath, path.join(mod, "shepherd-config.mjs")]);
+    expect(installed.shepherd).toEqual([process.execPath, path.join(mod, "dist", "shepherd.mjs")]);
+    expect(existsSync(path.join(mod, "dist", "ticket-mode.mjs"))).toBe(true);
     if (process.env.PATH) expect(installed.path).toBe(process.env.PATH);
     expect(readFileSync(cli[1]!, "utf8")).toBe(readFileSync(path.join(repo, "dist", "shepherd-config.mjs"), "utf8"));
     expect(existsSync(path.join(appHome, "layouts"))).toBe(false);
@@ -95,6 +97,7 @@ describe("shepherd herdr-install --remote", () => {
       version: number;
       plugin?: string;
       cli: string[];
+      shepherd?: string[];
       path?: string;
     };
     const pluginJson = JSON.parse(readFileSync(path.join(repo, ".claude-plugin", "plugin.json"), "utf8")) as { version: string };
@@ -103,6 +106,8 @@ describe("shepherd herdr-install --remote", () => {
     expect(descriptor.cli).toHaveLength(2);
     for (const entry of descriptor.cli) expect(path.isAbsolute(entry)).toBe(true);
     expect(descriptor.cli[1]).toBe(path.join(shepherd, "panel", "shepherd-config.mjs"));
+    expect(descriptor.shepherd).toEqual([process.execPath, path.join(shepherd, "panel", "dist", "shepherd.mjs")]);
+    expect(existsSync(path.join(shepherd, "panel", "dist", "ticket-mode.mjs"))).toBe(true);
     if (process.env.PATH) expect(descriptor.path).toBe(process.env.PATH);
     // The copied bundle runs on its own and prints JSON.
     const cwd = mkdtempSync(path.join(tmpdir(), "shepherd-remote-cwd-"));
