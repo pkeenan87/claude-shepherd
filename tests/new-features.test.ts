@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { discoverAgentModels, parseCursorListModels, parseGenericModelList, piModelCatalog } from "../src/agent-models.js";
+import { discoverAgentModels, parseCodexModelCatalog, parseCursorListModels, parseGenericModelList, piModelCatalog } from "../src/agent-models.js";
 import { guardHits } from "../src/cli/bash-guard.js";
 import { main as shepherdCli } from "../src/cli/shepherd.js";
 import { setKey, show } from "../src/cli/shepherd-config.js";
@@ -165,6 +165,36 @@ describe("unified agent model discovery & Herdr panel helpers", () => {
     expect(runs).toBe(1);
     expect(cat2.agents["cursor-agent"]!.source).toBe("cache");
     expect(piModelCatalog(DEFAULT_PRICING).length).toBeGreaterThan(10);
+  });
+
+  it("parses the codex model catalog and uses it instead of curated entries", async () => {
+    const json = JSON.stringify({
+      models: [
+        { slug: "b-model", display_name: "B", description: "second", visibility: "list", priority: 2 },
+        { slug: "hidden-one", display_name: "H", visibility: "hide", priority: 0 },
+        { slug: "a-model", display_name: "A", description: "  first  one ", visibility: "list", priority: 1 },
+        { slug: "no-vis", priority: 3 },
+      ],
+    });
+    expect(parseCodexModelCatalog(json)).toEqual([
+      { id: "a-model", label: "A", note: "first one" },
+      { id: "b-model", label: "B", note: "second" },
+      { id: "no-vis", label: "no-vis" },
+    ]);
+    expect(() => parseCodexModelCatalog("not json")).toThrow();
+    expect(() => parseCodexModelCatalog("{}")).toThrow();
+
+    const home = mkdtempSync(path.join(tmpdir(), "shep-models-codex-"));
+    const seen: string[][] = [];
+    const cat = await discoverAgentModels({ agent: "codex", home, run: async (_f, args) => { seen.push(args); return json; } });
+    expect(seen).toEqual([["debug", "models"]]);
+    expect(cat.agents.codex!.source).toBe("live");
+    expect(cat.agents.codex!.models.map((m) => m.value)).toEqual(["agent:codex/a-model", "agent:codex/b-model", "agent:codex/no-vis"]);
+
+    const bad = await discoverAgentModels({ agent: "codex", home: mkdtempSync(path.join(tmpdir(), "shep-models-codex-")), run: async () => "oops" });
+    expect(bad.agents.codex!.source).toBe("unavailable");
+    expect(bad.agents.codex!.models.map((m) => m.id)).toContain("gpt-6.2-sol");
+    expect(bad.agents.codex!.models.map((m) => m.id)).not.toContain("o4-mini");
   });
 
   it("supports shepherd-config set for review.reviewers, budgets.idleAction, and agents.<name>.billing", () => {

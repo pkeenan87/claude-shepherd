@@ -14363,11 +14363,12 @@ ${result.stderr || result.stdout}`).slice(0, 2e3)
     }
   }
   const blocking2 = findings2.filter((finding) => finding.severity === "blocking");
-  const checksPassed = options.checks.length > 0 && checks.every((check) => check.ran && check.exitCode === 0);
+  const checksPassed = checks.every((check) => check.ran && check.exitCode === 0);
   const passed = blocking2.length === 0 && checksPassed;
   const why = [];
   if (blocking2.length > 0) why.push(`${blocking2.length} blocking finding(s): ${blocking2.map((finding) => finding.message).join(" ")}`);
-  if (options.checks.length === 0) why.push("no checks ran, so there is no evidence of a test pass. Set `checks:` in .shepherd/config.yaml (for example npm test) or give the plan's tickets allowlisted checks, then run /review again");
+  else if (!checksPassed) why.push("a setup step or check did not run clean");
+  const noChecksNote = "no checks ran, so there is no evidence of a test pass (set `checks:` in .shepherd/config.yaml, for example npm test, or give the plan's tickets allowlisted checks)";
   return {
     passed,
     claimedPass: passed,
@@ -14375,7 +14376,7 @@ ${result.stderr || result.stdout}`).slice(0, 2e3)
     checks,
     diff: redact(options.diff),
     stages: { ...(options.setup ?? []).length > 0 ? { setup: { elapsedMs: setupMs } } : {}, checks: { elapsedMs: checksMs } },
-    summary: passed ? `Review passed with ${checks.length} check(s) and no blocking findings.` : `Review did not pass: ${why.join("; ")}.`
+    summary: passed ? checks.length === 0 ? `Review passed with no blocking findings; ${noChecksNote}.` : `Review passed with ${checks.length} check(s) and no blocking findings.` : `Review did not pass: ${why.join("; ")}.`
   };
 }
 
@@ -15022,7 +15023,7 @@ async function runReview(ctx, overrides) {
   const items = reviewItems(report);
   const result = (message) => report.passed ? { ok: true, text: message, data: report } : { ok: false, code: "REVIEW_BLOCKING", text: `${message}
 Fix the problems, then /shepherd:review again. Nothing was committed or pushed.`, data: report };
-  if (items.length === 0 && report.passed && (!!ctx.report || !report.modelReview?.error)) return result(`Review passed: ${report.checks.length} check(s), no findings.`);
+  if (items.length === 0 && report.passed && (!!ctx.report || !report.modelReview?.error)) return result(report.checks.length === 0 ? "Review passed: no checks ran, no findings." : `Review passed: ${report.checks.length} check(s), no findings.`);
   return result(text);
 }
 

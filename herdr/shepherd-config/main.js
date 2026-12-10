@@ -29,6 +29,7 @@ import {
 import {
   THINKING_LEVELS,
   agentPick,
+  buildTabSpec,
   clickedWriteTarget,
   ctxText,
   filterShepherdTerminals,
@@ -914,6 +915,29 @@ export default class ShepherdConfig extends View {
     this.mutate("cockpit", (root) => ["build-pause", "--cwd", root, ...(id ? ["--id", id] : [])], cx);
   }
 
+  // Build runs in a visible tab, not a paneless sub-agent: its tickets may stop on a permission prompt the person answers.
+  startBuildTab(cx) {
+    const root = this.root;
+    if (!root) return;
+    const spec = buildTabSpec({
+      root,
+      machine: this.machine,
+      entry: this.clis.get(this.machine ?? "") ?? null,
+      focused: focused(),
+      spaces: spaces(),
+    });
+    if (spec.error) {
+      notify({ title: "Shepherd build failed", body: spec.error, level: "error" });
+      return;
+    }
+    try {
+      run("tab.new", spec);
+    } catch (e) {
+      notify({ title: "Shepherd build failed", body: String(e?.message ?? e), level: "error" });
+    }
+    cx.notify();
+  }
+
   runShepherdAction(action, args, cx, { peek = false } = {}) {
     const machine = this.machine;
     const root = this.root;
@@ -1321,7 +1345,7 @@ export default class ShepherdConfig extends View {
           id: "qa-build",
           label: current.phase === "PAUSED" ? "Resume" : "Build",
           accent: true,
-          onClick: (_e, cx) => this.runShepherdAction("build", ["build"], cx),
+          onClick: (_e, cx) => this.startBuildTab(cx),
         });
       }
       if (doneAll || current.phase === "REVIEWING") {
@@ -1689,9 +1713,15 @@ export default class ShepherdConfig extends View {
     const d = this.data;
     const current = d.reviewReviewers ?? [];
     const busy = this.busy.has("reviewers");
+    const codexModels = this.catalog?.agents?.codex?.models ?? [];
+    const codexOptions = codexModels.length
+      ? codexModels.map((m) => ({ value: m.value, label: `Codex · ${m.label}`, ...(m.note ? { sub: m.note } : {}) }))
+      : [
+          { value: "agent:codex/gpt-6-astra", label: "Codex · GPT-6 Astra", sub: "correctness & edge cases" },
+          { value: "agent:codex/gpt-6.2-astra", label: "Codex · GPT-6.2 Astra", sub: "correctness & edge cases" },
+        ];
     const addOptions = [
-      { value: "agent:codex/gpt-6-astra", label: "Codex · GPT-6 Astra", sub: "correctness & edge cases" },
-      { value: "agent:codex/gpt-6.2-astra", label: "Codex · GPT-6.2 Astra", sub: "correctness & edge cases" },
+      ...codexOptions,
       { value: "agent:agy/gemini-4-neon-high", label: "AGY · Gemini 4 Neon (High)", sub: "reasoning & correctness" },
       { value: "agent:agy/gemini-4-argon-high", label: "AGY · Gemini 4 Argon (High)", sub: "architecture & security" },
       { value: "agent:claude/fable", label: "Claude · Fable", sub: "high-end advisor" },

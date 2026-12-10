@@ -292,7 +292,7 @@ describe("/review after /build", () => {
     expect(t.app.store.load(t.taskId)!.review!.carried).toEqual([{ ticket: "02", ...finding("second ticket gap") }]);
   });
 
-  it("falls back to the tickets' checks when the config has none, and cannot pass with no checks at all", async () => {
+  it("falls back to the tickets' checks when the config has none, and passes with no checks at all, saying so", async () => {
     const withChecks = await built({
       mutate: (config) => void (config.checks = []),
       tickets: [sampleTicket("01", { checks: ["npm run typecheck"] }), sampleTicket("02", { blockedBy: ["01"], checks: ["npm run typecheck", "npm test"] })],
@@ -305,8 +305,7 @@ describe("/review after /build", () => {
 
     const bare = await built({ mutate: (config) => void (config.checks = []) });
     const failed = await bare.app.review();
-    expect(failed).toMatchObject({ ok: false, code: "REVIEW_BLOCKING" });
-    expect(failed.text).toContain("no checks ran");
-    expect(bare.app.store.load(bare.taskId)!.phase).toBe("IMPLEMENTING");
+    expect(failed.ok, failed.text).toBe(true);
+    expect(bare.app.store.load(bare.taskId)!.review!.summary).toContain("no checks ran");
   });
 });

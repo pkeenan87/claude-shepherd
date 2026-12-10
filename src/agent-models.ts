@@ -1,6 +1,6 @@
 /**
  * Unified model discovery & curated 2026 catalogs for every supported agent CLI and Pi provider.
- * Live CLI discovery (`cursor-agent --list-models`, `codex --list-models`, `agy models`, `opencode models`)
+ * Live CLI discovery (`cursor-agent --list-models`, `codex debug models` (JSON catalog), `agy models`, `opencode models`)
  * runs with a short timeout and caches results in `$SHEPHERD_HOME/agent-models.json` (1 h TTL for live lists,
  * 60 s backoff for unavailable CLIs). Tests inject `run` and `home` so no real subprocess runs in unit tests.
  */
@@ -19,6 +19,8 @@ export const AGENT_MODELS_CACHE_FILE = "agent-models.json";
 const LIVE_CACHE_MS = 60 * 60_000;
 const ERROR_CACHE_MS = 60_000;
 const DISCOVER_TIMEOUT_MS = 4000;
+/** `codex debug models` prints a ~830 KB JSON catalog. */
+const DISCOVER_MAX_BUFFER = 16 * 1024 * 1024;
 
 export const CURSOR_SMART_SETTINGS = ["cost", "balanced", "intelligence"] as const;
 
@@ -81,13 +83,14 @@ const CURATED: Record<string, CuratedEntry[]> = {
     { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
   ],
   codex: [
-    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", note: "flagship review & reasoning" },
-    { id: "gpt-6-astra", label: "GPT-6 Astra", note: "flagship review & reasoning" },
-    { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", note: "strong general coding" },
-    { id: "gpt-6-luna", label: "GPT-6 Luna", note: "fast & economical" },
-    { id: "gpt-5.4", label: "GPT-5.4" },
-    { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
-    { id: "o4-mini", label: "o4-mini", note: "compact reasoning" },
+    { id: "gpt-6.2-sol", label: "GPT-6.2-Sol" },
+    { id: "gpt-6.2-astra", label: "GPT-6.2-Astra" },
+    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+    { id: "gpt-6.1-sol", label: "GPT-6.1-Sol" },
+    { id: "gpt-6-astra", label: "GPT-6-Astra" },
+    { id: "gpt-6-sol", label: "GPT-6-Sol" },
+    { id: "gpt-6-luna", label: "GPT-6-Luna" },
+    { id: "gpt-5.6-luna", label: "GPT-5.6-Luna" },
   ],
   agy: [
     { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", note: "flagship coding & reasoning" },
@@ -127,7 +130,7 @@ const CURATED: Record<string, CuratedEntry[]> = {
 
 const LIVE_PROBES: Record<string, { cmd: string; args: string[] }> = {
   "cursor-agent": { cmd: "cursor-agent", args: ["--list-models"] },
-  codex: { cmd: "codex", args: ["--list-models"] },
+  codex: { cmd: "codex", args: ["debug", "models"] },
   agy: { cmd: "agy", args: ["models"] },
   opencode: { cmd: "opencode", args: ["models"] },
 };
@@ -154,7 +157,35 @@ export function parseCursorListModels(output: string): { smart: boolean; items: 
   return { smart, items };
 }
 
-/** Parses model ids from `codex --list-models`, `agy models`, or `opencode models` (supports tab-, multi-space-, dash-separated, or bare ids). */
+/**
+ * Parses `codex debug models` JSON (`{models: [{slug, display_name, description, visibility, priority}]}`):
+ * keeps listed entries (missing visibility counts as listed), ordered by `priority`.
+ * Throws when the output is not that JSON, so the caller treats it as unavailable.
+ */
+export function parseCodexModelCatalog(output: string): { id: string; label: string; note?: string }[] {
+  const parsed = JSON.parse(output) as { models?: unknown };
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.models)) throw new Error("codex model catalog has no models array");
+  const rows: { id: string; label: string; note?: string; priority: number; index: number }[] = [];
+  const seen = new Set<string>();
+  (parsed.models as Record<string, unknown>[]).forEach((m, index) => {
+    if (!m || typeof m !== "object" || typeof m.slug !== "string" || !m.slug || seen.has(m.slug)) return;
+    if (m.visibility !== undefined && m.visibility !== "list") return;
+    seen.add(m.slug);
+    const label = typeof m.display_name === "string" && m.display_name.trim() ? m.display_name.trim() : m.slug;
+    const note = typeof m.description === "string" ? m.description.trim().replace(/\s+/g, " ") : "";
+    rows.push({
+      id: m.slug,
+      label,
+      ...(note ? { note: note.length > 100 ? `${note.slice(0, 99)}…` : note } : {}),
+      priority: typeof m.priority === "number" ? m.priority : Number.MAX_SAFE_INTEGER,
+      index,
+    });
+  });
+  rows.sort((a, b) => a.priority - b.priority || a.index - b.index);
+  return rows.map(({ id, label, note }) => ({ id, label, ...(note ? { note } : {}) }));
+}
+
+/** Parses model ids from `agy models`, or `opencode models` (supports tab-, multi-space-, dash-separated, or bare ids). */
 export function parseGenericModelList(output: string): { id: string; label: string }[] {
   const plain = stripAnsi(output);
   const items: { id: string; label: string }[] = [];
@@ -185,7 +216,7 @@ function pricingHint(pricing: readonly PricingRow[], agent: string, modelId: str
 }
 
 interface CacheFile {
-  entries?: Record<string, { at: number; ok: boolean; smart?: boolean; items: { id: string; label: string }[] }>;
+  entries?: Record<string, { at: number; ok: boolean; smart?: boolean; items: { id: string; label: string; note?: string }[] }>;
 }
 
 function readCache(file: string): CacheFile {
@@ -255,7 +286,7 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
   const run =
     options.run ??
     (async (file: string, args: string[], timeoutMs: number) =>
-      (await execFileAsync(file, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 })).stdout);
+      (await execFileAsync(file, args, { timeout: timeoutMs, maxBuffer: DISCOVER_MAX_BUFFER })).stdout);
 
   const targets = options.agent ? [options.agent] : Object.keys(CURATED);
   const agents: Record<string, AgentCatalogEntry> = {};
@@ -273,7 +304,7 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
     const ttl = cached?.ok ? LIVE_CACHE_MS : ERROR_CACHE_MS;
     const fresh = cached && typeof cached.at === "number" && now() >= cached.at && now() - cached.at < ttl;
 
-    let liveItems: { id: string; label: string }[] = [];
+    let liveItems: { id: string; label: string; note?: string }[] = [];
     let smart: boolean | undefined;
     let source: AgentCatalogEntry["source"];
 
@@ -288,6 +319,8 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
           const parsed = parseCursorListModels(stdout);
           smart = parsed.smart;
           liveItems = parsed.items;
+        } else if (agent === "codex") {
+          liveItems = parseCodexModelCatalog(stdout);
         } else {
           liveItems = parseGenericModelList(stdout);
         }
@@ -321,9 +354,11 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
       }
       agents[agent] = { source, smart: !!smart, models: toOptions(agent, merged, pricing, at) };
     } else {
+      // Codex's catalog is authoritative: a successful probe replaces the curated fallback.
+      const authoritative = agent === "codex" && (source === "live" || source === "cache") && liveItems.length > 0;
       const merged = [
         ...liveItems.map((item) => ({ ...item, source: "live" as const })),
-        ...curated,
+        ...(authoritative ? [] : curated),
       ];
       agents[agent] = { source, models: toOptions(agent, merged, pricing, at) };
     }

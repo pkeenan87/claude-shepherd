@@ -121,7 +121,7 @@ Lists of `{ name, command, args? }`. Each entry is one command run without a she
 
 | Key | Meaning |
 |---|---|
-| `checks` | Default `[]`. Run after each `shepherd build` ticket (a ticket's own `checks` win) and by `shepherd review`. With none configured, `/shepherd:review` uses the distinct checks of the plan's tickets; with neither it fails ("no checks ran"). |
+| `checks` | Default `[]`. Run after each `shepherd build` ticket (a ticket's own `checks` win) and by `shepherd review`. With none configured, `/shepherd:review` uses the distinct checks of the plan's tickets; with neither the review can still pass on its blocking findings alone, but it says no checks ran and a suggestion notes there is no test evidence. |
 | `setup` | Default `[]`. Runs once per build, and before the checks of every `/shepherd:review`. For an install. |
 
 ```yaml

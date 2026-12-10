@@ -310,6 +310,28 @@ describe("panel main.js wiring", () => {
     expect(panel.busy.has("catalog")).toBe(false);
   });
 
+  it("Build opens shepherd build in a visible tab (tab.new) of the focused space, not a paneless sub-agent", () => {
+    const panel = makePanel();
+    panel.machine = null;
+    panel.root = "/repo";
+    panel.clis.set("", { cli: ["/usr/bin/node", "/app/shepherd-config.mjs"], shepherd: ["/usr/bin/node", "/app/dist/shepherd.mjs"], resolvedNode: null });
+    herdr.focused.mockReturnValue({ space: "sp1", terminal: "t1" });
+    herdr.spaces.mockReturnValue([{ id: "sp1", machine: null, folder: "/repo" }]);
+    herdr.exec.mockClear();
+    herdr.run.mockClear();
+    panel.startBuildTab({ spawn: () => undefined, notify: NO_WRITE_NOTIFY });
+    expect(herdr.run).toHaveBeenCalledWith("tab.new", {
+      space: "sp1",
+      name: "shepherd build",
+      folder: "/repo",
+      argv: ["/usr/bin/node", "/app/dist/shepherd.mjs", "build"],
+      focus: true,
+    });
+    expect(herdr.exec).not.toHaveBeenCalled();
+    herdr.focused.mockReturnValue(null);
+    herdr.spaces.mockReturnValue([]);
+  });
+
   it("runShepherdAction launches hc run directly on the clicked machine/root and peeks when requested", async () => {
     const panel = makePanel();
     panel.prevTermStatus = new Map();
