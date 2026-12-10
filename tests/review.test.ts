@@ -11,11 +11,15 @@ async function review(diff: string, checks: { name: string; command: string; arg
   });
 }
 describe("review summary", () => {
-  it("says a review without checks cannot pass and how to fix it", async () => {
+  it("passes a review without checks and blocking findings, but says there is no test evidence", async () => {
     const report = await review("+const x = 1;\n");
-    expect(report.passed).toBe(false);
+    expect(report.passed).toBe(true);
+    expect(report.claimedPass).toBe(true);
+    expect(report.findings.some((finding) => finding.severity === "suggestion" && finding.message.includes("No checks are configured"))).toBe(true);
+    expect(report.summary).toContain("Review passed");
     expect(report.summary).toContain("no checks ran");
     expect(report.summary).toContain("checks:");
+    expect(report.summary).not.toContain("0 check(s)");
     expect(report.summary).not.toMatch(/0 blocking finding/);
   });
 
@@ -23,6 +27,13 @@ describe("review summary", () => {
     const report = await review("+const x = 1;\n", [{ name: "unit", command: "npm", args: ["test"] }], async () => ({ code: 1, stdout: "", stderr: "2 failing" }));
     expect(report.passed).toBe(false);
     expect(report.summary).toContain("1 blocking finding(s): unit failed.");
+  });
+
+  it("still fails on a blocking static finding with no checks, and passes with a clean check", async () => {
+    expect((await review("+eval(userInput)\n")).passed).toBe(false);
+    const ok = await review("+const x = 1;\n", [{ name: "unit", command: "npm", args: ["test"] }]);
+    expect(ok.passed).toBe(true);
+    expect(ok.summary).toContain("1 check(s)");
   });
 });
 

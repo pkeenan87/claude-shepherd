@@ -315,6 +315,28 @@ describe("panel click-time writes and stale loads (ticket 03)", () => {
     expect(fallback.slice(-2)).toEqual(["shepherd", "ship"]);
   });
 
+  it("opens the panel's build as a visible tab in the target's space (focused space first, else the repo's)", () => {
+    const entry = { shepherd: ["/usr/bin/node", "/mods/dist/shepherd.mjs"], path: "/opt/bin:/usr/bin", resolvedNode: null };
+    const spaces = [
+      { id: "sp-local", machine: null, folder: "/repo" },
+      { id: "sp-remote", machine: "omarchy", folder: "/remote/repo" },
+      { id: "sp-other", machine: null, folder: "/elsewhere" },
+    ];
+    const spec = (H() as any).buildTabSpec({ root: "/repo", machine: null, entry, focused: { space: "sp-other" }, spaces });
+    expect(spec).toEqual({
+      space: "sp-other",
+      name: "shepherd build",
+      folder: "/repo",
+      argv: ["env", "PATH=/opt/bin:/usr/bin", "/usr/bin/node", "/mods/dist/shepherd.mjs", "build"],
+      focus: true,
+    });
+    // The focused space is on another machine: use the target machine's space for the repo.
+    const remote = (H() as any).buildTabSpec({ root: "/remote/repo", machine: "omarchy", entry: null, focused: { space: "sp-local" }, spaces });
+    expect(remote).toMatchObject({ space: "sp-remote", folder: "/remote/repo", argv: ["shepherd", "build"] });
+    const none = (H() as any).buildTabSpec({ root: "/x", machine: "far", entry: null, focused: null, spaces });
+    expect(none.error).toMatch(/No herdr space on far/);
+  });
+
   it("preserves optional shepherd argv and path in parseCliDescriptor and remoteCliOutcome", () => {
     const raw = JSON.stringify({
       version: 1,

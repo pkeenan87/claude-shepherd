@@ -236,16 +236,20 @@ export function remoteCliOutcome(machine, res, { throwDetail = "", machineLayout
   };
 }
 
-// Builds the `hc` argv to run a shepherd command directly in a paneless herdr sub-agent (no Claude Code session needed).
-export function shepherdActionArgv({ root, machine = null, entry = null, action, args = [] }) {
+// The argv of the shepherd CLI itself on the target machine: the installed bundle (under the saved PATH) or `shepherd`.
+export function shepherdChildArgv(entry, args = []) {
   const cmd =
     Array.isArray(entry?.shepherd) && entry.shepherd.length > 0
       ? [entry.resolvedNode || entry.shepherd[0], ...entry.shepherd.slice(1)]
       : ["shepherd"];
-  const child =
-    typeof entry?.path === "string" && entry.path && !entry.path.includes("\n")
-      ? ["env", `PATH=${entry.path}`, ...cmd, ...args]
-      : [...cmd, ...args];
+  return typeof entry?.path === "string" && entry.path && !entry.path.includes("\n")
+    ? ["env", `PATH=${entry.path}`, ...cmd, ...args]
+    : [...cmd, ...args];
+}
+
+// Builds the `hc` argv to run a shepherd command directly in a paneless herdr sub-agent (no Claude Code session needed).
+export function shepherdActionArgv({ root, machine = null, entry = null, action, args = [] }) {
+  const child = shepherdChildArgv(entry, args);
   return [
     "run",
     "--bg",
@@ -259,6 +263,18 @@ export function shepherdActionArgv({ root, machine = null, entry = null, action,
     "--",
     ...child,
   ];
+}
+
+// The panel's Build: `shepherd build` in a visible tab of the target's space (herdr's `tab.new`), as if typed there.
+// Its ticket sub-agents then hang under a terminal the person can see, so a permission prompt can be answered, and
+// the build's output stays readable after it ends (herdr keeps a shell in the tab). The space is the focused one when
+// it is on the target machine, else a space on that machine whose folder is the repo. No space: { error }.
+export function buildTabSpec({ root, machine = null, entry = null, focused = null, spaces = [], args = ["build"] }) {
+  const list = Array.isArray(spaces) ? spaces : [];
+  const current = focused?.space ? list.find((s) => s?.id === focused.space) : null;
+  const space = current && (current.machine ?? null) === machine ? current : findSpace(list, machine, root);
+  if (!space?.id) return { error: `No herdr space${machine ? ` on ${machine}` : ""} to open the build in: open one in ${root}.` };
+  return { space: space.id, name: "shepherd build", folder: root, argv: shepherdChildArgv(entry, args), focus: true };
 }
 
 // A write is captured at click time (not re-read when the CLI is exec'd): the machine/root/entry a click ran

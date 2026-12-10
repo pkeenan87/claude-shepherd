@@ -8913,6 +8913,7 @@ var AGENT_MODELS_CACHE_FILE = "agent-models.json";
 var LIVE_CACHE_MS = 60 * 6e4;
 var ERROR_CACHE_MS = 6e4;
 var DISCOVER_TIMEOUT_MS = 4e3;
+var DISCOVER_MAX_BUFFER = 16 * 1024 * 1024;
 var CURSOR_SMART_SETTINGS = ["cost", "balanced", "intelligence"];
 var CURATED = {
   claude: [
@@ -8928,13 +8929,14 @@ var CURATED = {
     { id: "claude-fable-5-2", label: "Claude Fable 5.2" }
   ],
   codex: [
-    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", note: "flagship review & reasoning" },
-    { id: "gpt-6-astra", label: "GPT-6 Astra", note: "flagship review & reasoning" },
-    { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", note: "strong general coding" },
-    { id: "gpt-6-luna", label: "GPT-6 Luna", note: "fast & economical" },
-    { id: "gpt-5.4", label: "GPT-5.4" },
-    { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
-    { id: "o4-mini", label: "o4-mini", note: "compact reasoning" }
+    { id: "gpt-6.2-sol", label: "GPT-6.2-Sol" },
+    { id: "gpt-6.2-astra", label: "GPT-6.2-Astra" },
+    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+    { id: "gpt-6.1-sol", label: "GPT-6.1-Sol" },
+    { id: "gpt-6-astra", label: "GPT-6-Astra" },
+    { id: "gpt-6-sol", label: "GPT-6-Sol" },
+    { id: "gpt-6-luna", label: "GPT-6-Luna" },
+    { id: "gpt-5.6-luna", label: "GPT-5.6-Luna" }
   ],
   agy: [
     { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", note: "flagship coding & reasoning" },
@@ -8973,7 +8975,7 @@ var CURATED = {
 };
 var LIVE_PROBES = {
   "cursor-agent": { cmd: "cursor-agent", args: ["--list-models"] },
-  codex: { cmd: "codex", args: ["--list-models"] },
+  codex: { cmd: "codex", args: ["debug", "models"] },
   agy: { cmd: "agy", args: ["models"] },
   opencode: { cmd: "opencode", args: ["models"] }
 };
@@ -8995,6 +8997,28 @@ function parseCursorListModels(output) {
     items.push({ id, label });
   }
   return { smart, items };
+}
+function parseCodexModelCatalog(output) {
+  const parsed = JSON.parse(output);
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.models)) throw new Error("codex model catalog has no models array");
+  const rows = [];
+  const seen = /* @__PURE__ */ new Set();
+  parsed.models.forEach((m, index) => {
+    if (!m || typeof m !== "object" || typeof m.slug !== "string" || !m.slug || seen.has(m.slug)) return;
+    if (m.visibility !== void 0 && m.visibility !== "list") return;
+    seen.add(m.slug);
+    const label = typeof m.display_name === "string" && m.display_name.trim() ? m.display_name.trim() : m.slug;
+    const note = typeof m.description === "string" ? m.description.trim().replace(/\s+/g, " ") : "";
+    rows.push({
+      id: m.slug,
+      label,
+      ...note ? { note: note.length > 100 ? `${note.slice(0, 99)}\u2026` : note } : {},
+      priority: typeof m.priority === "number" ? m.priority : Number.MAX_SAFE_INTEGER,
+      index
+    });
+  });
+  rows.sort((a, b) => a.priority - b.priority || a.index - b.index);
+  return rows.map(({ id, label, note }) => ({ id, label, ...note ? { note } : {} }));
 }
 function parseGenericModelList(output) {
   const plain = stripAnsi(output);
@@ -9075,7 +9099,7 @@ async function discoverAgentModels(options = {}) {
   const cache = readCache(cachePath);
   const entries = { ...cache.entries ?? {} };
   let cacheDirty = false;
-  const run = options.run ?? (async (file, args, timeoutMs) => (await execFileAsync(file, args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 })).stdout);
+  const run = options.run ?? (async (file, args, timeoutMs) => (await execFileAsync(file, args, { timeout: timeoutMs, maxBuffer: DISCOVER_MAX_BUFFER })).stdout);
   const targets = options.agent ? [options.agent] : Object.keys(CURATED);
   const agents = {};
   for (const agent of targets) {
@@ -9102,6 +9126,8 @@ async function discoverAgentModels(options = {}) {
           const parsed = parseCursorListModels(stdout);
           smart = parsed.smart;
           liveItems = parsed.items;
+        } else if (agent === "codex") {
+          liveItems = parseCodexModelCatalog(stdout);
         } else {
           liveItems = parseGenericModelList(stdout);
         }
@@ -9134,9 +9160,10 @@ async function discoverAgentModels(options = {}) {
       }
       agents[agent] = { source, smart: !!smart, models: toOptions(agent, merged, pricing, at) };
     } else {
+      const authoritative = agent === "codex" && (source === "live" || source === "cache") && liveItems.length > 0;
       const merged = [
         ...liveItems.map((item) => ({ ...item, source: "live" })),
-        ...curated
+        ...authoritative ? [] : curated
       ];
       agents[agent] = { source, models: toOptions(agent, merged, pricing, at) };
     }
