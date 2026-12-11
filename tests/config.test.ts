@@ -30,7 +30,7 @@ describe("defaults", () => {
     expect(config.routing).toEqual({ maxEscalations: 2, maxTicketTurns: 100 });
     expect(config.local).toBeUndefined();
     expect(config.agents).toEqual({});
-    expect(config.review).toEqual({ model: true, tickets: true, timeoutMs: 300000 });
+    expect(config.review).toEqual({ model: true, tickets: "auto", timeoutMs: 300000 });
     expect(config.budgets).toEqual({ taskUsd: 20, dailyUsd: 75, softWarningRatio: 0.8, unknownCallUsd: 0.05, idleWarnMinutes: 60, idleWarnTokens: 100000, idleAction: "warn" });
     expect(config.branchPrefix).toBe("shepherd");
     expect(config.build).toEqual({ visibleTabs: false });
@@ -114,9 +114,11 @@ pricing:
     expect(config.routing.maxEscalations).toBe(0);
   });
 
-  it("review.tickets is a boolean and defaults on", () => {
+  it("review.tickets accepts explicit overrides and defaults to auto", () => {
     expect(parseConfig("review: { tickets: false }\n").review.tickets).toBe(false);
-    expect(parseConfig("branchPrefix: x\n").review.tickets).toBe(true);
+    expect(parseConfig("review: { tickets: true }").review.tickets).toBe(true);
+    expect(parseConfig("branchPrefix: x").review.tickets).toBe("auto");
+    expect(() => parseConfig("review: { tickets: sometimes }")).toThrow(/review.tickets/);
   });
 
   it("warns once about pricing rows the models need, and not for local models, built-in 2026 models, or default agents", () => {
@@ -172,7 +174,7 @@ describe("the sample files", () => {
     const config = parseConfig(uncommented);
     expect(config.budgets).toEqual({ taskUsd: 20, dailyUsd: 75, softWarningRatio: 0.8, unknownCallUsd: 0.05, idleWarnMinutes: 60, idleWarnTokens: 100000, idleAction: "warn" });
     expect(config.routing).toEqual({ maxEscalations: 2, maxTicketTurns: 100 });
-    expect(config.review).toEqual({ model: true, tickets: true, timeoutMs: 300000 });
+    expect(config.review).toEqual({ model: true, tickets: "auto", timeoutMs: 300000 });
     expect(config.models).toEqual(DEFAULT_MODELS);
     expect(config.warnings ?? []).toEqual([]);
   });

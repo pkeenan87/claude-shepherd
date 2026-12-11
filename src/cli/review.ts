@@ -28,7 +28,6 @@ export const FIX_USAGE = "Usage: shepherd fix --tab [--json]   (fix the latest r
 /** Runs a command that may open herdr tabs: binds the fakeable seams, closes the tabs on a signal, prints the result. */
 async function run(rest: string[], io: CliIo, options: CliOptions, open: OpenSession, exec: (workflow: Workflow) => Promise<{ result: CommandResult; data?: unknown }>): Promise<number> {
   const json = rest.includes("--json");
-  const progressLines: string[] = [];
   const emit = (result: CommandResult, data?: unknown): number => {
     const text = words(result.text);
     if (json) io.out(`${JSON.stringify({ ok: result.ok, ...(result.code ? { code: result.code } : {}), text, ...(data !== undefined ? { data } : {}) }, null, 2)}\n`);
@@ -37,13 +36,11 @@ async function run(rest: string[], io: CliIo, options: CliOptions, open: OpenSes
   };
   const env = options.env ?? process.env;
   const inner = options.herdr ?? createHerdrClient({ env });
-  const { client, open: openTabs } = tracked(inner);
+  const { client, open: openTabs } = tracked(inner, json ? io.err : undefined);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
   const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const progress = (line: string) => {
-    const clean = words(redact(line));
-    progressLines.push(clean);
-    if (!json) io.out(`${clean}\n`);
+    if (!json) io.out(`${words(redact(line))}\n`);
   };
   const opened = await open({ progress, herdr: client, piAvailable, cursorFlavor, ticketModePath: options.ticketModePath ?? ticketModePath(), ...(options.runner ? { runner: options.runner } : {}), ...(options.herdrTimings ? { herdrTimings: options.herdrTimings } : {}) });
   if ("problem" in opened) return emit({ ok: false, code: opened.code ?? "NO_REPO", text: opened.problem });

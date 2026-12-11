@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { show } from "../src/cli/shepherd-config.js";
 import type { ReviewReport } from "../src/domain.js";
 import { runBuild } from "../src/orchestrator/build.js";
 import type { Workflow } from "../src/orchestrator/service.js";
@@ -71,7 +72,7 @@ function sessionReport(app: Workflow): ReviewReport {
 
 describe("/review with no task", () => {
   it("reviews an ad-hoc branch against the default branch and saves a session report", async () => {
-    const t = await setup();
+    const t = await setup({ yaml: "setup: [{name: install, command: npm, args: [ci]}]" });
     await branchWithCommit(t.cwd);
     expect(t.app.activeTaskId()).toBeUndefined();
     const result = await t.app.review();
@@ -290,6 +291,22 @@ describe("/review after /build", () => {
     });
     expect((await t.app.review()).ok).toBe(true);
     expect(t.app.store.load(t.taskId)!.review!.carried).toEqual([{ ticket: "02", ...finding("second ticket gap") }]);
+  });
+
+  it("uses only current verification evidence in the proposed PR", async () => {
+    const t = await built({ mutate: (config) => {
+      config.setup = [{ name: "install", command: "npm", args: ["ci"] }];
+    } });
+    expect((await t.app.review()).ok).toBe(true);
+    const preview = async () => (await t.app.ship()).data as { reviewPassed: boolean | null; prBody: string };
+    expect(show(t.cwd)).toMatchObject({ reviewPassed: true, reviewStale: false });
+    expect((await preview()).prBody).toContain("1/1 checks passed");
+    await git(t.cwd, "commit", "--allow-empty", "-m", "Later revision");
+    expect(show(t.cwd)).toMatchObject({ reviewPassed: null, reviewStale: true });
+    const stale = await preview();
+    expect(stale.reviewPassed).toBeNull();
+    expect(stale.prBody).toContain("outdated");
+    expect(stale.prBody).not.toContain("checks passed");
   });
 
   it("falls back to the tickets' checks when the config has none, and passes with no checks at all, saying so", async () => {

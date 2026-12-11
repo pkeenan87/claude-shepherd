@@ -323,6 +323,8 @@ describe("panel main.js wiring", () => {
     const spawned: Array<(cx: any) => Promise<void>> = [];
     const cx = { spawn: (fn: any) => { spawned.push(fn); }, notify: NO_WRITE_NOTIFY };
     panel.startBuild(cx);
+    panel.startBuild(cx);
+    expect(spawned).toHaveLength(1);
     await spawned[0](cx);
     expect(herdr.exec).toHaveBeenCalledWith("hc", ["send", "t7", "--", "/shepherd:build"], { timeout: 15000 });
     expect(herdr.run).toHaveBeenCalledWith("pane.focus", { pane: "p7" });
@@ -355,6 +357,8 @@ describe("panel main.js wiring", () => {
     const cx = { spawn: (fn: any) => { spawned.push(fn); }, notify: NO_WRITE_NOTIFY };
 
     panel.runShepherdAction("ship", ["ship"], cx, { peek: true });
+    panel.runShepherdAction("ship", ["ship"], cx, { peek: true });
+    expect(spawned).toHaveLength(1);
     // Even if the user switches spaces immediately, the click target stays captured.
     panel.machine = null;
     panel.root = "/local/other";

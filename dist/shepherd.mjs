@@ -7690,7 +7690,7 @@ var DEFAULTS = {
   budgets: { taskUsd: 20, dailyUsd: 75, softWarningRatio: 0.8, unknownCallUsd: DEFAULT_UNKNOWN_CALL_USD, idleWarnMinutes: 60, idleWarnTokens: 1e5, idleAction: "warn" },
   checks: [],
   setup: [],
-  review: { model: true, tickets: true, timeoutMs: 3e5 },
+  review: { model: true, tickets: "auto", timeoutMs: 3e5 },
   pricing: [...DEFAULT_PRICING]
 };
 var KNOWN_KEYS = {
@@ -7942,7 +7942,7 @@ function normalizeRaw(input, where, ignored) {
   const review2 = section(out, "review", where);
   if (review2) {
     if (review2.model !== void 0 && typeof review2.model !== "boolean") invalid(where, "review.model", "must be a boolean");
-    if (review2.tickets !== void 0 && typeof review2.tickets !== "boolean") invalid(where, "review.tickets", "must be a boolean");
+    if (review2.tickets !== void 0 && review2.tickets !== "auto" && typeof review2.tickets !== "boolean") invalid(where, "review.tickets", "must be true, false or auto");
     checkNumber(review2, "timeoutMs", where, { min: 1e3, integer: true }, "review");
     for (const key of ["reviewers", "highRiskReviewers"]) {
       const list = review2[key];
@@ -10500,6 +10500,184 @@ async function sweepAgentLogs(ctx, options = {}) {
   return summary;
 }
 
+// src/review/review.ts
+function outdatedPass(review2, head) {
+  return Boolean(review2?.passed && review2.headSha && head && review2.headSha !== head);
+}
+function isSetup(check) {
+  return check.stage ? check.stage === "setup" : check.name.startsWith("setup: ");
+}
+var SECRET_DIFF = new RegExp(
+  [
+    String.raw`\bsk-[A-Za-z0-9_-]{20,}`,
+    String.raw`\bAKIA[0-9A-Z]{16}\b`,
+    String.raw`\bghp_[A-Za-z0-9]{20,}`,
+    // Quoted literal values only, so `password = process.env.X` or `apiKey: string` do not match.
+    String.raw`\bpassword\s*[:=]\s*["'][^"'\s]{4,}["']`,
+    String.raw`\bapi[_-]?key\s*[:=]\s*["'][^"'\s]{8,}["']`,
+    "BEGIN [A-Z ]*PRIVATE KEY"
+  ].join("|"),
+  "i"
+);
+var AUTH_BYPASS = /\b(skip(?:ped)?\s+auth|disable(?:d)?\s+auth|auth\s*[:=]\s*false|verify\s*[:=]\s*false)\b/i;
+var EVAL_CALL = /(?<![.\w$])eval\s*\(/;
+var CHECK_CONCURRENCY = 4;
+async function mapBounded(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+function addedLines(diff) {
+  return diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).map((line) => line.slice(1)).join("\n");
+}
+async function reviewDiff(options) {
+  const findings2 = [];
+  const now = options.now ?? (() => Date.now());
+  const progress = options.onProgress ?? (() => void 0);
+  const combined = addedLines(options.diff);
+  options.onStage?.("static scan");
+  progress(`static scan of the diff (${Math.round(options.diff.length / 1e3)}k chars)`);
+  if (SECRET_DIFF.test(combined)) {
+    findings2.push({
+      severity: "blocking",
+      category: "secrets",
+      message: "Diff introduces a secret or credential-like literal.",
+      evidence: redact(combined.match(SECRET_DIFF)?.[0] ?? "secret pattern")
+    });
+  }
+  if (AUTH_BYPASS.test(combined)) {
+    findings2.push({
+      severity: "blocking",
+      category: "auth",
+      message: "Diff appears to bypass authentication or authorization.",
+      evidence: redact(combined.match(AUTH_BYPASS)?.[0] ?? "auth bypass")
+    });
+  }
+  if (EVAL_CALL.test(combined)) {
+    findings2.push({
+      severity: "blocking",
+      category: "security",
+      message: "Diff introduces eval().",
+      evidence: "eval("
+    });
+  }
+  if (/\bTODO\b|\bFIXME\b/.test(combined)) {
+    findings2.push({
+      severity: "suggestion",
+      category: "maintainability",
+      message: "Diff contains TODO or FIXME markers.",
+      evidence: "TODO/FIXME"
+    });
+  }
+  const checks = [];
+  const runOne = async (check) => {
+    try {
+      assertCommandSafe(check.command, check.args);
+    } catch (error) {
+      const message = error.message;
+      const evidence2 = { name: check.name, command: check.command, args: check.args, cwd: options.cwd, exitCode: null, stdout: "", stderr: message, ran: false };
+      const finding2 = { severity: "blocking", category: "checks", message: `Check ${check.name} was refused.`, evidence: message };
+      return { evidence: evidence2, finding: finding2 };
+    }
+    let result;
+    progress(`running ${check.name} (${commandLine(check.command, check.args)})`);
+    const started = now();
+    try {
+      result = await options.runner.run(check.command, check.args, options.cwd);
+    } catch (error) {
+      result = { code: 1, stdout: "", stderr: `Runner error: ${error.message}` };
+    }
+    const durationMs = now() - started;
+    progress(`${check.name}: ${result.code === 0 ? result.stdout.startsWith("cached:") ? "passed (cached from an identical tree)" : "passed" : `exit ${result.code}`} in ${(durationMs / 1e3).toFixed(1)}s`);
+    const evidence = {
+      name: check.name,
+      command: check.command,
+      args: check.args,
+      cwd: options.cwd,
+      exitCode: result.code,
+      stdout: redact(result.stdout).slice(0, 4e3),
+      stderr: redact(result.stderr).slice(0, 4e3),
+      ran: true,
+      durationMs
+    };
+    const finding = result.code !== 0 ? {
+      severity: "blocking",
+      category: "tests",
+      message: `${check.name} failed.`,
+      evidence: redact(`${commandLine(check.command, check.args)} exited ${result.code}
+${result.stderr || result.stdout}`).slice(0, 2e3)
+    } : void 0;
+    return { evidence, finding };
+  };
+  let setupFailed = false;
+  const setupStarted = now();
+  const steps = options.setup ?? [];
+  for (const [index, step] of steps.entries()) {
+    options.onStage?.(`setup step ${index + 1} of ${steps.length}: ${commandLine(step.command, step.args)}`);
+    const outcome = await runOne({ ...step, name: `setup: ${step.name}` });
+    checks.push({ ...outcome.evidence, stage: "setup" });
+    if (outcome.finding) {
+      findings2.push(outcome.finding);
+      setupFailed = true;
+      break;
+    }
+  }
+  const setupMs = now() - setupStarted;
+  const checksStarted = now();
+  let checksStartedCount = 0;
+  const outcomes = setupFailed ? options.checks.map((check) => ({ evidence: { name: check.name, command: check.command, args: check.args, cwd: options.cwd, exitCode: null, stdout: "", stderr: "skipped: setup failed", ran: false } })) : await mapBounded(options.checks, CHECK_CONCURRENCY, (check) => {
+    options.onStage?.(`checks ${++checksStartedCount} of ${options.checks.length} running: ${commandLine(check.command, check.args)}`);
+    return runOne(check);
+  });
+  const checksMs = now() - checksStarted;
+  for (const outcome of outcomes) {
+    checks.push({ ...outcome.evidence, stage: "check" });
+    if (outcome.finding) findings2.push(outcome.finding);
+  }
+  if (options.checks.length === 0) {
+    findings2.push({
+      severity: "suggestion",
+      category: "tests",
+      message: "No checks are configured, so this review cannot claim a test pass.",
+      evidence: "checks: []"
+    });
+  }
+  progress(`static findings: ${findings2.filter((finding) => finding.severity === "blocking").length} blocking, ${findings2.filter((finding) => finding.severity === "suggestion").length} suggestion(s)`);
+  for (const acceptance of options.planAcceptance) {
+    if (acceptance && !combined.includes(acceptance) && options.checks.length === 0) {
+      findings2.push({
+        severity: "suggestion",
+        category: "plan",
+        message: `Acceptance criterion is not visible in the diff: ${acceptance}`,
+        evidence: acceptance
+      });
+    }
+  }
+  const blocking2 = findings2.filter((finding) => finding.severity === "blocking");
+  const checksPassed = checks.every((check) => check.ran && check.exitCode === 0);
+  const passed = blocking2.length === 0 && checksPassed;
+  const why = [];
+  if (blocking2.length > 0) why.push(`${blocking2.length} blocking finding(s): ${blocking2.map((finding) => finding.message).join(" ")}`);
+  else if (!checksPassed) why.push("a setup step or check did not run clean");
+  const noChecksNote = "no checks ran, so there is no evidence of a test pass (set `checks:` in .shepherd/config.yaml, for example npm test, or give the plan's tickets allowlisted checks)";
+  return {
+    passed,
+    claimedPass: passed,
+    findings: findings2,
+    checks,
+    diff: redact(options.diff),
+    stages: { ...(options.setup ?? []).length > 0 ? { setup: { elapsedMs: setupMs } } : {}, checks: { elapsedMs: checksMs } },
+    summary: passed ? outcomes.length === 0 ? `Review passed with no blocking findings; ${noChecksNote}.` : `Review passed with ${outcomes.length} check(s) and no blocking findings.` : `Review did not pass: ${why.join("; ")}.`
+  };
+}
+
 // src/orchestrator/tasks.ts
 var STOP_WORDS = new Set(
   "a an and are as at be but by can do does for from has have how i if in into is it its me my of on or our please so that the their then there these this those to us we want with would you your add make new need should could let lets just also some any".split(" ")
@@ -10627,10 +10805,13 @@ function stateText(state) {
   const total = state.plan?.tickets?.length || Object.keys(runs).length;
   const finished = Object.values(runs).filter((run3) => run3.status === "done").length;
   const failed = Object.values(runs).filter((run3) => run3.status === "failed").length;
-  if (state.review) return state.review.passed ? "reviewed, passed" : "reviewed, findings to fix";
   if (!state.build && Object.keys(runs).length === 0) return "plan approved, run /build";
   if (state.build?.currentTicket) return `building ticket ${state.build.currentTicket} (${finished}/${total} done)`;
   if (failed > 0) return `stopped, ${finished} of ${total} tickets done, ${failed} failed; /build resumes`;
+  if (state.review) {
+    if (!state.review.passed) return "review blocked";
+    return state.review.checks.some((check) => !isSetup(check)) ? "review passed" : "review passed \xB7 no checks ran";
+  }
   if (finished >= total && total > 0) return `built, ${total} tickets done; run /review`;
   return `building, ${finished} of ${total} tickets done`;
 }
@@ -11456,6 +11637,10 @@ async function openTab(input) {
   const turnTimeoutMs = input.turnTimeoutMs ?? TURN_TIMEOUT_MS;
   const readyTimeoutMs = input.readyTimeoutMs ?? READY_TIMEOUT_MS;
   const address = await client.run({ argv: withPath(input.argv, "path" in input ? input.path : process.env.PATH), cwd: input.cwd, name: input.name, labels: { ...input.space ? { "herdr.space": input.space, "herdr.tab": input.name } : {}, ...input.labels } });
+  function announceBlocked(message) {
+    client.onBlocked?.(message);
+    input.progress(message);
+  }
   async function settle2(current, started, limitMs) {
     let announced = false;
     let blockedMs = 0;
@@ -11465,7 +11650,7 @@ async function openTab(input) {
       if (current.status === "blocked") {
         if (!announced) {
           announced = true;
-          input.progress(input.blockedNotice);
+          announceBlocked(input.blockedNotice);
         }
         if (wall >= turnTimeoutMs) return { status: "timeout", exitCode: null, timedOut: true };
         const pauseAt = now();
@@ -11506,7 +11691,7 @@ async function openTab(input) {
   let readyLimit = readyTimeoutMs;
   if (first.timedOut && input.silentHint && await client.reported(address) === false) throw new Error(`${input.silentHint} (herdr sub-agent ${input.name} is left open)`);
   if (first.timedOut && readyTimeoutMs > READY_NUDGE_MS) {
-    input.progress(`${input.blockedNotice} (it has not reported ready; it may be showing a first-run prompt such as "trust this folder")`);
+    announceBlocked(`${input.blockedNotice} (it has not reported ready; it may be showing a first-run prompt such as "trust this folder")`);
     readyLimit = Math.max(readyTimeoutMs, turnTimeoutMs);
     first = await client.waitIdle(address, { timeoutMs: Math.max(1e3, readyLimit - (now() - readyAt)) });
   }
@@ -12904,7 +13089,7 @@ async function runChecks(ctx, state, ticket) {
     ctx.progress?.(`Ticket ${ticket.id} check ${step.name}: ${!result.ran ? "did not run" : result.exitCode === 0 ? "passed" : `exit ${result.exitCode}`}${result.durationMs !== void 0 ? ` (${formatDuration(result.durationMs)})` : ""}`);
   }
   const verdict = evidence.some((item) => !item.ran) ? "unrunnable" : evidence.some((item) => item.exitCode !== 0) ? "failed" : "pass";
-  return { evidence, verdict, none: setup.length === 0 && checks.length === 0 };
+  return { evidence, verdict, none: checks.length === 0 };
 }
 function failureDetail(evidence) {
   return evidence.filter((item) => !item.ran || item.exitCode !== 0).map((item) => {
@@ -12932,16 +13117,21 @@ function ticketSpend(ctx, taskId, ticketId, since) {
 var addUsd = (a, b) => a === null || b === null ? null : fromMicroUsd(toMicroUsd(a) + toMicroUsd(b));
 var sumSplit = (split) => addUsd(split.implementer, split.review);
 var addSplit = (a, b) => a === void 0 ? { ...b } : { implementer: addUsd(a.implementer, b.implementer), review: addUsd(a.review, b.review) };
-async function settle(ctx, state, ticket, lastText, review2) {
+function checkStatus(result) {
+  return result.noChecks ? "no checks ran" : "checks passed";
+}
+async function settle(ctx, state, ticket, lastText, run3, retry) {
   const outcome = await runChecks(ctx, state, ticket);
   if (outcome.verdict !== "pass") return { kind: "failed", verdict: outcome.verdict, detail: failureDetail(outcome.evidence) };
   const warnings = [];
-  const reviewed = review2 ? await review2() : void 0;
+  const defer = ctx.config.review.tickets === "auto" && ctx.config.review.model && state.plan?.securitySensitive === false && ticketDifficulty(ticket) === "low" && run3.tier === "low" && run3.attempts === 1 && !run3.reviews?.length && !retry && !outcome.none;
+  if (defer) ctx.progress?.(`Ticket ${ticket.id} \xB7 low difficulty, checks passed \xB7 leaving model feedback to branch review`);
+  const reviewed = defer ? void 0 : await reviewTicket(ctx, state, ticket, run3);
   if (reviewed) {
     await patch(ctx, state.taskId, ticket, (previous) => ({ ...previous, reviews: [...previous.reviews ?? [], reviewed.record] }));
     if (reviewed.kind === "fail") {
-      const run3 = state.ticketRuns?.[ticket.id];
-      const fails = (run3?.reviews ?? []).filter((item) => item.tier === reviewed.record.tier && item.implementer === reviewed.record.implementer && item.verdict === "fail").length;
+      const run4 = state.ticketRuns?.[ticket.id];
+      const fails = (run4?.reviews ?? []).filter((item) => item.tier === reviewed.record.tier && item.implementer === reviewed.record.implementer && item.verdict === "fail").length;
       return { kind: "review-failed", record: reviewed.record, text: reviewed.text, final: fails >= 1 };
     }
     if (reviewed.kind === "unavailable") {
@@ -12955,7 +13145,7 @@ async function settle(ctx, state, ticket, lastText, review2) {
   if (outcome.none) warnings.push(`Ticket ${ticket.id} has no checks and none are configured (checks: in .shepherd/config.yaml), so nothing verified it.`);
   const unverified = [outcome.none ? "no checks" : "", reviewed?.kind === "unavailable" ? "review unavailable" : ""].filter(Boolean).join(", ") || void 0;
   await patch(ctx, state.taskId, ticket, (previous) => ({ ...previous, unverified }));
-  return { kind: "committed", sha, ...warnings.length ? { warning: warnings.join(" ") } : {} };
+  return { kind: "committed", noChecks: outcome.none, sha, ...warnings.length ? { warning: warnings.join(" ") } : {} };
 }
 function commitSubject(ticket) {
   return `${ticket.id}: ${ticket.title}`.replace(/\s+/g, " ").trim();
@@ -13025,13 +13215,13 @@ ${detail}` };
           failedBy: void 0,
           failedDiffHash: void 0,
           commit: sha,
-          unverified: "review overridden",
+          unverified: outcome.none ? "no checks, review overridden" : "review overridden",
           elapsedMs: (previous.elapsedMs ?? 0) + elapsed,
           attemptLog: [...previous.attemptLog ?? [], { ...attempt(previous, began, elapsed, spent, "success"), provider: "", model: "review override" }]
         }));
         logTicket(ctx, state.taskId, ticket.id);
         const warning = `Ticket ${ticket.id} was committed with its failed review overridden; remaining findings are carried to /review.`;
-        return { kind: "settled", ticket, sha, warning };
+        return { kind: "settled", ticket, noChecks: outcome.none, sha, warning };
       }
       const dirty = (await dirtyPaths(ctx)).length > 0;
       const reviewHandEdited = run3?.failedBy === "review" && Boolean(run3.failedDiffHash) && dirty && await diffHash(ctx) !== run3.failedDiffHash;
@@ -13040,7 +13230,7 @@ ${detail}` };
         ctx.progress?.(`Ticket ${ticket.id}: re-running checks on the changes in the tree`);
         const began = iso(ctx);
         const handFixed = { ...run3, provider: void 0, model: void 0 };
-        const settled = await settle(ctx, state, ticket, run3.summary ?? "", () => reviewTicket(ctx, state, ticket, handFixed));
+        const settled = await settle(ctx, state, ticket, run3.summary ?? "", handFixed, true);
         if (settled.kind === "committed" || settled.kind === "review-failed") {
           const spent = ticketSpend(ctx, state.taskId, ticket.id, began);
           const elapsed = Math.max(0, ctx.now().getTime() - new Date(began).getTime());
@@ -13053,7 +13243,7 @@ ${detail}` };
               return { ...next, status: "done", error: void 0, failedBy: void 0, failedDiffHash: void 0, commit: settled.sha, attemptLog: [...next.attemptLog ?? [], entry(next, "success")] };
             });
             logTicket(ctx, state.taskId, ticket.id);
-            ctx.progress?.(`Ticket ${ticket.id} \xB7 checks passed on your changes \xB7 committed ${settled.sha.slice(0, 7)}`);
+            ctx.progress?.(`Ticket ${ticket.id} \xB7 ${checkStatus(settled)} on your changes \xB7 committed ${settled.sha.slice(0, 7)}`);
             if (settled.warning) ctx.notify(settled.warning);
             continue;
           }
@@ -13065,7 +13255,7 @@ ${detail}` };
           });
           editTicketFile(ctx, state.taskId, ticket, (markdown) => setTicketStatus(markdown, "failed"));
           logTicket(ctx, state.taskId, ticket.id);
-          ctx.progress?.(`Ticket ${ticket.id} \xB7 checks passed on your changes, but the review failed them; the next attempt gets its findings`);
+          ctx.progress?.(`Ticket ${ticket.id} \xB7 review failed on your changes. The next attempt gets the findings.`);
           return await prepare(ctx, ctx.store.load(state.taskId) ?? state, ticket, options);
         }
         if (settled.kind === "failed") await patch(ctx, state.taskId, ticket, (previous) => ({ ...previous, error: clip2(settled.detail) }));
@@ -13208,7 +13398,7 @@ async function finishChunk(ctx, ticketId, result, options = {}) {
       await patch(ctx, state.taskId, ticket, (previous) => ({ ...accrue(previous, m2), status: "in-progress" }), release);
       return { kind: "stopped", code: "ABORTED", reason: `Stopped while ticket ${ticketId} was running. It stays in progress; /build resumes it.` };
     }
-    const settled = await settle(ctx, state, ticket, result.lastText, () => reviewTicket(ctx, state, ticket, run3));
+    const settled = await settle(ctx, state, ticket, result.lastText, run3, options.final === true);
     if (settled.kind === "committed") {
       await closeWarmTicketReview(state.taskId, ticketId);
       const m2 = measure();
@@ -13218,7 +13408,7 @@ async function finishChunk(ctx, ticketId, result, options = {}) {
       }, release);
       logTicket(ctx, state.taskId, ticketId);
       const done2 = ctx.store.load(state.taskId)?.ticketRuns?.[ticketId];
-      return { kind: "committed", sha: settled.sha, elapsedMs: done2?.elapsedMs ?? m2.elapsed, costUsd: done2 ? done2.costUsd : m2.spent.total, costSplit: done2?.costSplit ?? { implementer: m2.spent.implementer, review: m2.spent.review }, ...done2?.notMetered || m2.spent.notMetered ? { notMetered: true } : {}, ...done2?.reviews?.length ? { review: reviewLabel(done2) } : {}, ...settled.warning ? { warning: settled.warning } : {} };
+      return { kind: "committed", noChecks: settled.noChecks, sha: settled.sha, elapsedMs: done2?.elapsedMs ?? m2.elapsed, costUsd: done2 ? done2.costUsd : m2.spent.total, costSplit: done2?.costSplit ?? { implementer: m2.spent.implementer, review: m2.spent.review }, ...done2?.notMetered || m2.spent.notMetered ? { notMetered: true } : {}, ...done2?.reviews?.length ? { review: reviewLabel(done2) } : {}, ...settled.warning ? { warning: settled.warning } : {} };
     }
     if (settled.kind === "review-failed" && !settled.final) {
       return { kind: "retry", reason: "review", text: settled.text };
@@ -13334,7 +13524,7 @@ function buildReport(ctx, stopped) {
   const spentText = (b) => `${b.unknownRecords > 0 ? "\u2248" : ""}${formatUsd(fromMicroUsd(toMicroUsd(b.knownUsd) + toMicroUsd(b.estimatedUnknownUsd)))}`;
   const budgetLine = `Spend: task ${spentText(budget.task)} / $${ctx.config.budgets.taskUsd} \xB7 today ${spentText(budget.daily)} / $${ctx.config.budgets.dailyUsd}`;
   const finished = tickets.every((ticket) => state.ticketRuns?.[ticket.id]?.status === "done");
-  const next = finished ? "Next: /review to check the branch, then push and open the PR yourself (git push, then origin pr create or gh pr create)." : `Next: ${stopped ?? "run /build to continue."} /build resumes from here.`;
+  const next = finished ? "Next: /review to check the branch." : `Next: ${stopped ?? "run /build to continue."} /build resumes from here.`;
   return [`### Build${state.build ? ` \xB7 ${state.build.branch}` : ""} \xB7 ${doneCount}/${tickets.length} done`, "", "| Ticket | Title | Difficulty | Model | Review | Time | Cost | Result |", "| --- | --- | --- | --- | --- | --- | --- | --- |", ...rows, totalRow, ...unreviewed.length ? ["", ...unreviewed] : [], "", budgetLine, next].join("\n");
 }
 async function runBuild(getWorkflow, driver, options = {}) {
@@ -13385,7 +13575,7 @@ async function buildLoop(getWorkflow, driver, options, onStarted) {
         worked = chunk.ticket;
         const workflow2 = getWorkflow();
         const afterStatus = workflow2.buildStatus?.();
-        workflow2.progress(`Ticket ${chunk.ticket.id} \xB7 checks passed \xB7 review overridden \xB7 committed ${chunk.sha.slice(0, 7)}${afterStatus ? ` \xB7 ${afterStatus.done}/${afterStatus.total} done \xB7 task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
+        workflow2.progress(`Ticket ${chunk.ticket.id} \xB7 ${checkStatus(chunk)} \xB7 review overridden \xB7 committed ${chunk.sha.slice(0, 7)}${afterStatus ? ` \xB7 ${afterStatus.done}/${afterStatus.total} done \xB7 task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
         if (chunk.warning) workflow2.progress(chunk.warning);
         if (options.once) {
           finishedOne = true;
@@ -13449,7 +13639,7 @@ async function buildLoop(getWorkflow, driver, options, onStarted) {
         built += 1;
         const afterStatus = workflow.buildStatus?.();
         const split = result.review ? ` (impl ${result.notMetered && !result.costSplit.implementer ? "not metered" : usdCell(result.costSplit.implementer)} \xB7 review ${usdCell(result.costSplit.review)})` : "";
-        workflow.progress(`Ticket ${chunk.ticket.id} \xB7 ${ticketDifficulty(chunk.ticket)} \xB7 ${ranModelText(chunk.model.provider, chunk.model.id)} \xB7 ${formatDuration(workflow.now().getTime() - began)} \xB7 ${result.notMetered && !result.costUsd ? "not metered" : formatUsd(result.costUsd)}${split} \xB7 checks passed${result.review ? ` \xB7 review ${result.review}` : ""} \xB7 committed ${result.sha.slice(0, 7)}${afterStatus ? ` \xB7 ${afterStatus.done}/${afterStatus.total} done \xB7 task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
+        workflow.progress(`Ticket ${chunk.ticket.id} \xB7 ${ticketDifficulty(chunk.ticket)} \xB7 ${ranModelText(chunk.model.provider, chunk.model.id)} \xB7 ${formatDuration(workflow.now().getTime() - began)} \xB7 ${result.notMetered && !result.costUsd ? "not metered" : formatUsd(result.costUsd)}${split} \xB7 ${checkStatus(result)}${result.review ? ` \xB7 review ${result.review}` : ""} \xB7 committed ${result.sha.slice(0, 7)}${afterStatus ? ` \xB7 ${afterStatus.done}/${afterStatus.total} done \xB7 task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
         if (result.warning) workflow.progress(result.warning);
         if (options.once) {
           finishedOne = true;
@@ -13472,7 +13662,7 @@ async function buildLoop(getWorkflow, driver, options, onStarted) {
   } catch {
   }
   if (stopped) return fail(code, stopped);
-  return done(`Built ${built} ticket(s). Run /review to check the branch, then push and open the PR yourself (git push, then origin pr create or gh pr create).`);
+  return done(`Built ${built} ticket(s). Run /review to check the branch.`);
 }
 function onceResult(getWorkflow, ran) {
   const { worked, finishedOne, stopped, code } = ran;
@@ -13514,9 +13704,9 @@ function onceResult(getWorkflow, ran) {
     ...report ? { report } : {}
   });
   if (stopped) return { ok: false, code, text: stopped, data: data("stopped") };
-  if (!finishedOne) return { ok: true, text: "All tickets are built. Run /review to check the branch, then push and open the PR yourself.", data: data("done") };
+  if (!finishedOne) return { ok: true, text: "All tickets are built. Run /review to check the branch.", data: data("done") };
   const progress = status ? ` (${status.done}/${status.total} done)` : "";
-  const text = next ? `Ticket ${worked.id} is built${progress}. Next: ticket ${next.id} (${next.title}); run /build again.` : `Ticket ${worked.id} is built${progress}, the last one. Run /review to check the branch, then push and open the PR yourself.`;
+  const text = next ? `Ticket ${worked.id} is built${progress}. Next: ticket ${next.id} (${next.title}); run /build again.` : `Ticket ${worked.id} is built${progress}, the last one. Run /review to check the branch.`;
   return { ok: true, text, data: data("committed") };
 }
 function pauseBuild(ctx) {
@@ -14208,184 +14398,11 @@ async function closePlan(ctx, ref) {
 // src/orchestrator/review.ts
 import path22 from "node:path";
 
-// src/review/review.ts
-var SECRET_DIFF = new RegExp(
-  [
-    String.raw`\bsk-[A-Za-z0-9_-]{20,}`,
-    String.raw`\bAKIA[0-9A-Z]{16}\b`,
-    String.raw`\bghp_[A-Za-z0-9]{20,}`,
-    // Quoted literal values only, so `password = process.env.X` or `apiKey: string` do not match.
-    String.raw`\bpassword\s*[:=]\s*["'][^"'\s]{4,}["']`,
-    String.raw`\bapi[_-]?key\s*[:=]\s*["'][^"'\s]{8,}["']`,
-    "BEGIN [A-Z ]*PRIVATE KEY"
-  ].join("|"),
-  "i"
-);
-var AUTH_BYPASS = /\b(skip(?:ped)?\s+auth|disable(?:d)?\s+auth|auth\s*[:=]\s*false|verify\s*[:=]\s*false)\b/i;
-var EVAL_CALL = /(?<![.\w$])eval\s*\(/;
-var CHECK_CONCURRENCY = 4;
-async function mapBounded(items, limit, fn) {
-  const results = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index]);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
-function addedLines(diff) {
-  return diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).map((line) => line.slice(1)).join("\n");
-}
-async function reviewDiff(options) {
-  const findings2 = [];
-  const now = options.now ?? (() => Date.now());
-  const progress = options.onProgress ?? (() => void 0);
-  const combined = addedLines(options.diff);
-  options.onStage?.("static scan");
-  progress(`static scan of the diff (${Math.round(options.diff.length / 1e3)}k chars)`);
-  if (SECRET_DIFF.test(combined)) {
-    findings2.push({
-      severity: "blocking",
-      category: "secrets",
-      message: "Diff introduces a secret or credential-like literal.",
-      evidence: redact(combined.match(SECRET_DIFF)?.[0] ?? "secret pattern")
-    });
-  }
-  if (AUTH_BYPASS.test(combined)) {
-    findings2.push({
-      severity: "blocking",
-      category: "auth",
-      message: "Diff appears to bypass authentication or authorization.",
-      evidence: redact(combined.match(AUTH_BYPASS)?.[0] ?? "auth bypass")
-    });
-  }
-  if (EVAL_CALL.test(combined)) {
-    findings2.push({
-      severity: "blocking",
-      category: "security",
-      message: "Diff introduces eval().",
-      evidence: "eval("
-    });
-  }
-  if (/\bTODO\b|\bFIXME\b/.test(combined)) {
-    findings2.push({
-      severity: "suggestion",
-      category: "maintainability",
-      message: "Diff contains TODO or FIXME markers.",
-      evidence: "TODO/FIXME"
-    });
-  }
-  const checks = [];
-  const runOne = async (check) => {
-    try {
-      assertCommandSafe(check.command, check.args);
-    } catch (error) {
-      const message = error.message;
-      const evidence2 = { name: check.name, command: check.command, args: check.args, cwd: options.cwd, exitCode: null, stdout: "", stderr: message, ran: false };
-      const finding2 = { severity: "blocking", category: "checks", message: `Check ${check.name} was refused.`, evidence: message };
-      return { evidence: evidence2, finding: finding2 };
-    }
-    let result;
-    progress(`running ${check.name} (${commandLine(check.command, check.args)})`);
-    const started = now();
-    try {
-      result = await options.runner.run(check.command, check.args, options.cwd);
-    } catch (error) {
-      result = { code: 1, stdout: "", stderr: `Runner error: ${error.message}` };
-    }
-    const durationMs = now() - started;
-    progress(`${check.name}: ${result.code === 0 ? result.stdout.startsWith("cached:") ? "passed (cached from an identical tree)" : "passed" : `exit ${result.code}`} in ${(durationMs / 1e3).toFixed(1)}s`);
-    const evidence = {
-      name: check.name,
-      command: check.command,
-      args: check.args,
-      cwd: options.cwd,
-      exitCode: result.code,
-      stdout: redact(result.stdout).slice(0, 4e3),
-      stderr: redact(result.stderr).slice(0, 4e3),
-      ran: true,
-      durationMs
-    };
-    const finding = result.code !== 0 ? {
-      severity: "blocking",
-      category: "tests",
-      message: `${check.name} failed.`,
-      evidence: redact(`${commandLine(check.command, check.args)} exited ${result.code}
-${result.stderr || result.stdout}`).slice(0, 2e3)
-    } : void 0;
-    return { evidence, finding };
-  };
-  let setupFailed = false;
-  const setupStarted = now();
-  const steps = options.setup ?? [];
-  for (const [index, step] of steps.entries()) {
-    options.onStage?.(`setup step ${index + 1} of ${steps.length}: ${commandLine(step.command, step.args)}`);
-    const outcome = await runOne({ ...step, name: `setup: ${step.name}` });
-    checks.push(outcome.evidence);
-    if (outcome.finding) {
-      findings2.push(outcome.finding);
-      setupFailed = true;
-      break;
-    }
-  }
-  const setupMs = now() - setupStarted;
-  const checksStarted = now();
-  let checksStartedCount = 0;
-  const outcomes = setupFailed ? options.checks.map((check) => ({ evidence: { name: check.name, command: check.command, args: check.args, cwd: options.cwd, exitCode: null, stdout: "", stderr: "skipped: setup failed", ran: false } })) : await mapBounded(options.checks, CHECK_CONCURRENCY, (check) => {
-    options.onStage?.(`checks ${++checksStartedCount} of ${options.checks.length} running: ${commandLine(check.command, check.args)}`);
-    return runOne(check);
-  });
-  const checksMs = now() - checksStarted;
-  for (const outcome of outcomes) {
-    checks.push(outcome.evidence);
-    if (outcome.finding) findings2.push(outcome.finding);
-  }
-  if (options.checks.length === 0) {
-    findings2.push({
-      severity: "suggestion",
-      category: "tests",
-      message: "No checks are configured, so this review cannot claim a test pass.",
-      evidence: "checks: []"
-    });
-  }
-  progress(`static findings: ${findings2.filter((finding) => finding.severity === "blocking").length} blocking, ${findings2.filter((finding) => finding.severity === "suggestion").length} suggestion(s)`);
-  for (const acceptance of options.planAcceptance) {
-    if (acceptance && !combined.includes(acceptance) && options.checks.length === 0) {
-      findings2.push({
-        severity: "suggestion",
-        category: "plan",
-        message: `Acceptance criterion is not visible in the diff: ${acceptance}`,
-        evidence: acceptance
-      });
-    }
-  }
-  const blocking2 = findings2.filter((finding) => finding.severity === "blocking");
-  const checksPassed = checks.every((check) => check.ran && check.exitCode === 0);
-  const passed = blocking2.length === 0 && checksPassed;
-  const why = [];
-  if (blocking2.length > 0) why.push(`${blocking2.length} blocking finding(s): ${blocking2.map((finding) => finding.message).join(" ")}`);
-  else if (!checksPassed) why.push("a setup step or check did not run clean");
-  const noChecksNote = "no checks ran, so there is no evidence of a test pass (set `checks:` in .shepherd/config.yaml, for example npm test, or give the plan's tickets allowlisted checks)";
-  return {
-    passed,
-    claimedPass: passed,
-    findings: findings2,
-    checks,
-    diff: redact(options.diff),
-    stages: { ...(options.setup ?? []).length > 0 ? { setup: { elapsedMs: setupMs } } : {}, checks: { elapsedMs: checksMs } },
-    summary: passed ? checks.length === 0 ? `Review passed with no blocking findings; ${noChecksNote}.` : `Review passed with ${checks.length} check(s) and no blocking findings.` : `Review did not pass: ${why.join("; ")}.`
-  };
-}
-
 // src/orchestrator/review-report.ts
 var FINDING_CELL = 160;
 var NONE = "\u2014";
 var MISSING_TOOLING = /command not found|Cannot find (?:package|module)|ERR_MODULE_NOT_FOUND|not recognized as an internal or external command/i;
 var commandLine2 = (check) => [check.command, ...check.args].join(" ");
-var isSetup = (check) => check.name.startsWith("setup: ");
 var isSkipped = (check) => check.stderr.startsWith("skipped:");
 var passedCheck = (check) => check.ran && check.exitCode === 0;
 var plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -14495,7 +14512,7 @@ function reviewMarkdown(report, options = { setupConfigured: true }) {
   const suggestions = report.findings.filter((finding) => finding.severity === "suggestion").length;
   const failedSetup = setupSteps.find((check) => !passedCheck(check));
   const hint = setupHint(report, options.setupConfigured);
-  const next = report.passed ? "Nothing blocks. Commit and push when you are ready; /review never does." : hint ?? (report.checks.some((check) => check.ran && check.exitCode !== 0) ? "Fix the failing check(s) in chat, then /review again." : "Address the blocking findings in chat, then /review again.");
+  const next = report.passed ? checks.length ? "No blocking findings." : "Run the project tests before shipping. This review ran no checks." : hint ?? (report.checks.some((check) => check.ran && check.exitCode !== 0) ? "Fix the failing check(s) in chat, then /review again." : "Address the blocking findings in chat, then /review again.");
   const stageRows = [
     ...setupSteps.length > 0 ? [["Setup", failedSetup ? `${cell(failedSetup.name.replace(/^setup: /, ""))} ${failedSetup.ran ? "failed" : "did not run"}` : `${plural(setupSteps.length, "step")} ok`, stageTime(report.stages?.setup), NONE]] : [],
     ["Checks", checks.length === 0 ? "none ran" : `${checks.filter(passedCheck).length} of ${checks.length} passed`, stageTime(report.stages?.checks), NONE],
@@ -14517,7 +14534,7 @@ function reviewMarkdown(report, options = { setupConfigured: true }) {
     part.failures.length > 0 ? cell(`failed: ${part.failures[0]}`, 100) : "ok"
   ]) : [];
   return [
-    `## Review ${report.passed ? "passed" : "did not pass"}${report.elapsedMs !== void 0 ? ` \xB7 ${formatDuration(report.elapsedMs)}` : ""}${total ? ` \xB7 ${total}` : ""}`,
+    `## Review ${report.passed ? checks.length ? "passed" : "passed \xB7 no checks ran" : "did not pass"}${report.elapsedMs !== void 0 ? ` \xB7 ${formatDuration(report.elapsedMs)}` : ""}${total ? ` \xB7 ${total}` : ""}`,
     ...report.passed ? [] : ["", report.summary],
     "",
     ...mdTable(["Stage", "Result", "Time", "Cost"], stageRows),
@@ -15023,7 +15040,7 @@ async function runReview(ctx, overrides) {
   const items = reviewItems(report);
   const result = (message) => report.passed ? { ok: true, text: message, data: report } : { ok: false, code: "REVIEW_BLOCKING", text: `${message}
 Fix the problems, then /shepherd:review again. Nothing was committed or pushed.`, data: report };
-  if (items.length === 0 && report.passed && (!!ctx.report || !report.modelReview?.error)) return result(report.checks.length === 0 ? "Review passed: no checks ran, no findings." : `Review passed: ${report.checks.length} check(s), no findings.`);
+  if (items.length === 0 && report.passed && (!!ctx.report || !report.modelReview?.error)) return result(checks.length === 0 ? "Review passed: no checks ran, no findings." : `Review passed: ${checks.length} check(s), no findings.`);
   return result(text);
 }
 
@@ -15283,7 +15300,7 @@ function buildPrTitle(task, branch, commits) {
   if (commits.length === 1 && commits[0]?.subject) return redact(commits[0].subject).slice(0, 72);
   return redact(branch.replace(/^[^/]+\//, "").replace(/-/g, " "));
 }
-function buildPrBody(ctx, task, commits, spendLine) {
+function buildPrBody(ctx, task, commits, spendLine, reviewStale) {
   const lines2 = [];
   const spec = task ? ctx.store.readText(task.taskId, SPEC_FILE) : void 0;
   const summary = task?.plan?.summary || (spec ? spec.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) : void 0);
@@ -15297,10 +15314,13 @@ function buildPrBody(ctx, task, commits, spendLine) {
       lines2.push(`- [${mark}] **${tk.id}** ${redact(tk.title)}${run3?.commit ? ` (\`${run3.commit.slice(0, 7)}\`)` : ""}`);
     }
   }
-  if (task?.review) {
+  if (reviewStale) {
+    lines2.push("", "## Review & Verification", "- Review outdated. Run `/shepherd:review` on this revision.");
+  } else if (task?.review) {
     lines2.push("", "## Review & Verification");
-    const passedChecks = task.review.checks.filter((c) => c.ran && c.exitCode === 0).length;
-    lines2.push(`- Review: ${task.review.passed ? "passed" : "findings open"} (${passedChecks}/${task.review.checks.length} checks passed)`);
+    const checks = task.review.checks.filter((check) => !isSetup(check));
+    const passedChecks = checks.filter((c) => c.ran && c.exitCode === 0).length;
+    lines2.push(`- Review: ${task.review.passed ? "passed" : "findings open"} (${checks.length ? `${passedChecks}/${checks.length} checks passed` : "no checks ran"})`);
     if (task.review.modelReview?.parts?.length) {
       const reviewers = task.review.modelReview.parts.map((p) => p.reviewedBy).filter(Boolean);
       if (reviewers.length > 0) lines2.push(`- Model reviewers: ${reviewers.join(", ")}`);
@@ -15334,7 +15354,7 @@ function runShip(ctx, options = {}) {
       warnings.push(`${tickets.length - ticketsDone} of ${tickets.length} plan ticket(s) are not built yet.`);
     }
     const headSha = await ctx.git.head().catch(() => void 0);
-    const reviewStale = Boolean(open2?.review?.passed && open2.review.headSha && headSha && open2.review.headSha !== headSha);
+    const reviewStale = outdatedPass(open2?.review, headSha);
     const reviewPassed = open2?.review ? reviewStale ? null : open2.review.passed : null;
     if (open2 && open2.review && !open2.review.passed) {
       blockers.push("The latest `/shepherd:review` did not pass. Fix blocking findings and re-run review first.");
@@ -15346,7 +15366,7 @@ function runShip(ctx, options = {}) {
     const budget = open2 ? budgetState(ctx, open2.taskId) : void 0;
     const spendLine = budget ? `Shepherd task ${displayName(open2)} spend: ${formatUsdShort(fromMicroUsd(toMicroUsd(budget.task.knownUsd) + toMicroUsd(budget.task.estimatedUnknownUsd)))}` : void 0;
     const prTitle = buildPrTitle(open2, branch, commits);
-    const prBody = buildPrBody(ctx, open2, commits, spendLine);
+    const prBody = buildPrBody(ctx, open2, commits, spendLine, reviewStale);
     const ready = blockers.length === 0;
     const data = {
       branch,
@@ -15401,7 +15421,7 @@ ${blockers.map((b) => `- ${b}`).join("\n")}`);
       "",
       `- Commits ahead of \`${base}\`: ${commits.length}`,
       ...tickets.length > 0 ? [`- Tickets: ${ticketsDone}/${tickets.length} done`] : [],
-      `- Review: ${reviewPassed === true ? "passed \u2713" : reviewPassed === false ? "blocked \u2717" : "not run"}`,
+      `- Review: ${reviewStale ? "outdated" : reviewPassed === true ? "passed \u2713" : reviewPassed === false ? "blocked \u2717" : "not run"}`,
       ...spendLine ? [`- ${spendLine}`] : [],
       ...blockers.length > 0 ? ["", "### Blockers", ...blockers.map((b) => `- ${b}`)] : [],
       ...warnings.length > 0 ? ["", "### Warnings", ...warnings.map((w) => `- ${w}`)] : [],
@@ -16198,10 +16218,12 @@ async function taskCommand(workflow, args) {
 
 // src/cli/build.ts
 var BUILD_USAGE = "Usage: shepherd build [--once] [--with <model>] [--override-review] [--json]\n       shepherd build pause [--json]";
-function tracked(inner) {
+function tracked(inner, notices) {
   const open2 = /* @__PURE__ */ new Set();
   const client = {
     ...inner,
+    ...notices ? { onBlocked: (message) => notices(`${words(redact(message))}
+`) } : {},
     self: () => inner.self(),
     run: async (options) => {
       const address = await inner.run(options);
@@ -16297,7 +16319,7 @@ async function buildCommand(rest, io, options, open2) {
   };
   const env = options.env ?? process.env;
   const inner = options.herdr ?? createHerdrClient({ env });
-  const { client, open: openTabs } = tracked(inner);
+  const { client, open: openTabs } = tracked(inner, json ? io.err : void 0);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
   const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const modePath = options.ticketModePath ?? ticketModePath();
@@ -16418,7 +16440,6 @@ var REVIEW_USAGE = "Usage: shepherd review [--with <provider/id | agent:name[/mo
 var FIX_USAGE = "Usage: shepherd fix --tab [--json]   (fix the latest review's findings with models.medium in a herdr sub-agent; never commits)\n       shepherd fix --list [--json]   (print the findings and rules, to fix them in this chat)";
 async function run(rest, io, options, open2, exec3) {
   const json = rest.includes("--json");
-  const progressLines = [];
   const emit2 = (result, data) => {
     const text = words(result.text);
     if (json) io.out(`${JSON.stringify({ ok: result.ok, ...result.code ? { code: result.code } : {}, text, ...data !== void 0 ? { data } : {} }, null, 2)}
@@ -16429,13 +16450,11 @@ async function run(rest, io, options, open2, exec3) {
   };
   const env = options.env ?? process.env;
   const inner = options.herdr ?? createHerdrClient({ env });
-  const { client, open: openTabs } = tracked(inner);
+  const { client, open: openTabs } = tracked(inner, json ? io.err : void 0);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
   const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const progress = (line) => {
-    const clean = words(redact(line));
-    progressLines.push(clean);
-    if (!json) io.out(`${clean}
+    if (!json) io.out(`${words(redact(line))}
 `);
   };
   const opened = await open2({ progress, herdr: client, piAvailable, cursorFlavor, ticketModePath: options.ticketModePath ?? ticketModePath(), ...options.runner ? { runner: options.runner } : {}, ...options.herdrTimings ? { herdrTimings: options.herdrTimings } : {} });

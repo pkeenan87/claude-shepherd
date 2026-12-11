@@ -120,7 +120,7 @@ export interface WorkflowConfig {
    */
   review: {
     model: boolean;
-    tickets: boolean;
+    tickets: boolean | "auto";
     timeoutMs: number;
     reviewers?: ReviewerSpec[];
     highRiskReviewers?: ReviewerSpec[];
@@ -151,7 +151,7 @@ const DEFAULTS: WorkflowConfig = {
   budgets: { taskUsd: 20, dailyUsd: 75, softWarningRatio: 0.8, unknownCallUsd: DEFAULT_UNKNOWN_CALL_USD, idleWarnMinutes: 60, idleWarnTokens: 100_000, idleAction: "warn" },
   checks: [],
   setup: [],
-  review: { model: true, tickets: true, timeoutMs: 300_000 },
+  review: { model: true, tickets: "auto", timeoutMs: 300_000 },
   pricing: [...DEFAULT_PRICING],
 };
 
@@ -437,7 +437,7 @@ function normalizeRaw(input: unknown, where: string, ignored: Set<string>): Reco
   const review = section(out, "review", where);
   if (review) {
     if (review.model !== undefined && typeof review.model !== "boolean") invalid(where, "review.model", "must be a boolean");
-    if (review.tickets !== undefined && typeof review.tickets !== "boolean") invalid(where, "review.tickets", "must be a boolean");
+    if (review.tickets !== undefined && review.tickets !== "auto" && typeof review.tickets !== "boolean") invalid(where, "review.tickets", "must be true, false or auto");
     checkNumber(review, "timeoutMs", where, { min: 1000, integer: true }, "review");
     for (const key of ["reviewers", "highRiskReviewers"] as const) {
       const list = review[key];

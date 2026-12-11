@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 // The panel's pure helpers (herdr/shepherd-config/lib.js); main.js needs herdr's runtime and is checked with `herdr-app check`.
 type Helpers = {
+  filterShepherdTerminals(list: { status: string; labels: Record<string, string> }[]): { status: string }[];
   looksSecret(text: string): boolean;
   modelValue(kind: string, parts: Record<string, string>): { value?: string; error?: string };
   agentPick(row: { kind: string; agent?: string }, name: string): Record<string, string>;
@@ -22,6 +23,12 @@ beforeAll(async () => {
 });
 
 describe("panel helpers", () => {
+  it("puts blocked Shepherd agents first without rearranging the source list", () => {
+    const agents = ["working", "blocked", "idle"].map((status) => ({ status, labels: { "shepherd.ticket": "01" } }));
+    expect(h.filterShepherdTerminals([...agents, { status: "blocked", labels: {} }]).map((t) => t.status)).toEqual(["blocked", "working", "idle"]);
+    expect(agents[0]!.status).toBe("working");
+  });
+
   it("changing the agent drops the model text typed for the earlier one; the same agent keeps it", () => {
     const row = { kind: "agent", agent: "claude" };
     expect(h.agentPick(row, "codex")).toEqual({ agent: "codex", agentModel: "" });

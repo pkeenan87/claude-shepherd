@@ -70,6 +70,8 @@ export interface WaitResult {
 }
 
 export interface HerdrClient {
+  /** Live notice for callers that buffer normal progress until the command finishes. */
+  onBlocked?(message: string): void;
   self(): Promise<SelfResult>;
   run(options: RunOptions): Promise<string>;
   /**

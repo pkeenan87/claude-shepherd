@@ -1,5 +1,6 @@
 import { WorkflowError, type TaskState } from "../domain.js";
 import { active, iso, type WorkflowContext } from "./context.js";
+import { isSetup } from "../review/review.js";
 import { move } from "./machine.js";
 
 /** Words that carry no meaning in a task name. */
@@ -175,10 +176,13 @@ export function stateText(state: TaskState | undefined): string {
   const total = state.plan?.tickets?.length || Object.keys(runs).length;
   const finished = Object.values(runs).filter((run) => run.status === "done").length;
   const failed = Object.values(runs).filter((run) => run.status === "failed").length;
-  if (state.review) return state.review.passed ? "reviewed, passed" : "reviewed, findings to fix";
   if (!state.build && Object.keys(runs).length === 0) return "plan approved, run /build";
   if (state.build?.currentTicket) return `building ticket ${state.build.currentTicket} (${finished}/${total} done)`;
   if (failed > 0) return `stopped, ${finished} of ${total} tickets done, ${failed} failed; /build resumes`;
+  if (state.review) {
+    if (!state.review.passed) return "review blocked";
+    return state.review.checks.some((check) => !isSetup(check)) ? "review passed" : "review passed · no checks ran";
+  }
   if (finished >= total && total > 0) return `built, ${total} tickets done; run /review`;
   return `building, ${finished} of ${total} tickets done`;
 }

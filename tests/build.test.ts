@@ -408,15 +408,17 @@ describe("/build failures", () => {
     expect(t.load().ticketRuns!["01"]!.tier).toBe("low");
   });
 
-  it("passes with a warning when no checks exist at all", async () => {
+  it.each([false, true])("reports no checks even with setup (%s)", async (setup) => {
     const t = await buildTask({
       tickets: [ticket("01")],
       mutate: (config) => {
         config.checks = [];
+        if (setup) config.setup = [{ name: "prepare", command: "npm", args: ["ci"] }];
       },
     });
     const d = fakeDriver(t.cwd, () => d.write("f.txt"));
     expect((await t.run(d.driver)).ok).toBe(true);
+    expect(t.progress.join("\n")).not.toContain("checks passed");
     expect(t.progress.some((line) => line.includes("nothing verified it"))).toBe(true);
     expect(t.load().ticketRuns!["01"]!.unverified).toBe("no checks");
     expect(t.reports.at(-1)).toMatch(/\| unverified [0-9a-f]{7} \(no checks\) \|/);

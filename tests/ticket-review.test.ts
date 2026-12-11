@@ -90,7 +90,7 @@ function roles(handlers: { review?: Answer }): Answer {
 
 async function setup(options: { tickets?: Ticket[]; answer?: Answer; mutate?: (config: ReturnType<typeof tieredConfig>) => void; herdr?: boolean } = {}) {
   const cwd = await tempRepo();
-  const config = tieredConfig();
+  const config = tieredConfig("review: { tickets: true }");
   options.mutate?.(config);
   const progress: string[] = [];
   const reports: string[] = [];
@@ -117,6 +117,29 @@ async function setup(options: { tickets?: Ticket[]; answer?: Answer; mutate?: (c
 }
 
 describe("per-ticket review in /build", () => {
+  it.each(["simple", "security", "unchecked", "retry", "model off", "medium"] as const)("auto review policy for %s work", async (scenario) => {
+    const t = await setup({
+      tickets: [sampleTicket("01", { difficulty: scenario === "medium" ? "medium" : "low" })],
+      mutate(config) {
+        config.review.tickets = "auto";
+        if (scenario === "model off") config.review.model = false;
+        if (scenario === "unchecked") config.checks = [];
+      },
+    });
+    if (scenario === "security") await t.app.store.update(t.taskId, "security", (task) => {
+      task.plan!.securitySensitive = true;
+      return task;
+    });
+    const d = fakeDriver(t.cwd, ({ turn }) => {
+      t.passing.ok = scenario !== "retry" || turn > 0;
+      d.write("f.txt");
+    });
+    const result = await t.run(d.driver);
+    expect(result.ok, result.text).toBe(true);
+    expect(t.calls).toHaveLength(scenario === "simple" ? 0 : 1);
+    if (scenario === "simple") expect(t.progress.join("\n")).toContain("branch review");
+  });
+
   it("reviews a ticket once with the review model and commits on a pass", async () => {
     const t = await setup();
     const d = fakeDriver(t.cwd, () => d.write("f.txt", "export const x = 1;\n"));

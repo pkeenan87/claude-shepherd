@@ -1,6 +1,7 @@
 import { ranModelText } from "../agents.js";
 import { fromMicroUsd, toMicroUsd } from "../config.js";
 import type { CheckEvidence, ReviewReport, ReviewStage } from "../domain.js";
+import { isSetup } from "../review/review.js";
 import { droppedNote } from "../review/scored-json.js";
 import { riskLabel, scoreLabel } from "../review/risk.js";
 import { cell, formatDuration, formatUsdShort, mdTable } from "./format.js";
@@ -15,7 +16,6 @@ const NONE = "—";
 const MISSING_TOOLING = /command not found|Cannot find (?:package|module)|ERR_MODULE_NOT_FOUND|not recognized as an internal or external command/i;
 
 const commandLine = (check: { command: string; args: string[] }) => [check.command, ...check.args].join(" ");
-const isSetup = (check: CheckEvidence) => check.name.startsWith("setup: ");
 const isSkipped = (check: CheckEvidence) => check.stderr.startsWith("skipped:");
 const passedCheck = (check: CheckEvidence) => check.ran && check.exitCode === 0;
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -189,7 +189,7 @@ export function reviewMarkdown(report: ReviewReport, options: { setupConfigured:
   const failedSetup = setupSteps.find((check) => !passedCheck(check));
   const hint = setupHint(report, options.setupConfigured);
   const next = report.passed
-    ? "Nothing blocks. Commit and push when you are ready; /review never does."
+    ? checks.length ? "No blocking findings." : "Run the project tests before shipping. This review ran no checks."
     : hint ?? (report.checks.some((check) => check.ran && check.exitCode !== 0) ? "Fix the failing check(s) in chat, then /review again." : "Address the blocking findings in chat, then /review again.");
 
   const stageRows: string[][] = [
@@ -217,7 +217,7 @@ export function reviewMarkdown(report: ReviewReport, options: { setupConfigured:
         ])
       : [];
   return [
-    `## Review ${report.passed ? "passed" : "did not pass"}${report.elapsedMs !== undefined ? ` · ${formatDuration(report.elapsedMs)}` : ""}${total ? ` · ${total}` : ""}`,
+    `## Review ${report.passed ? (checks.length ? "passed" : "passed · no checks ran") : "did not pass"}${report.elapsedMs !== undefined ? ` · ${formatDuration(report.elapsedMs)}` : ""}${total ? ` · ${total}` : ""}`,
     ...(report.passed ? [] : ["", report.summary]),
     "",
     ...mdTable(["Stage", "Result", "Time", "Cost"], stageRows),

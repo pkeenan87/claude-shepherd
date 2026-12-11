@@ -125,6 +125,11 @@ export async function openTab(input: OpenTabInput): Promise<Tab> {
   const readyTimeoutMs = input.readyTimeoutMs ?? READY_TIMEOUT_MS;
   const address = await client.run({ argv: withPath(input.argv, "path" in input ? input.path : process.env.PATH), cwd: input.cwd, name: input.name, labels: { ...(input.space ? { "herdr.space": input.space, "herdr.tab": input.name } : {}), ...input.labels } });
 
+  function announceBlocked(message: string) {
+    client.onBlocked?.(message);
+    input.progress(message);
+  }
+
   /** Follows `current` until the tab is neither working nor blocked, or `limitMs` of active (non-blocked) time has passed. */
   async function settle(current: WaitResult, started: number, limitMs: number): Promise<WaitResult> {
     let announced = false;
@@ -136,7 +141,7 @@ export async function openTab(input: OpenTabInput): Promise<Tab> {
         // Waiting for the person (an approval): keep waiting up to turnTimeoutMs without burning the active limit.
         if (!announced) {
           announced = true;
-          input.progress(input.blockedNotice);
+          announceBlocked(input.blockedNotice);
         }
         if (wall >= turnTimeoutMs) return { status: "timeout", exitCode: null, timedOut: true };
         const pauseAt = now();
@@ -180,7 +185,7 @@ export async function openTab(input: OpenTabInput): Promise<Tab> {
   let readyLimit = readyTimeoutMs;
   if (first.timedOut && input.silentHint && (await client.reported(address)) === false) throw new Error(`${input.silentHint} (herdr sub-agent ${input.name} is left open)`);
   if (first.timedOut && readyTimeoutMs > READY_NUDGE_MS) {
-    input.progress(`${input.blockedNotice} (it has not reported ready; it may be showing a first-run prompt such as "trust this folder")`);
+    announceBlocked(`${input.blockedNotice} (it has not reported ready; it may be showing a first-run prompt such as "trust this folder")`);
     readyLimit = Math.max(readyTimeoutMs, turnTimeoutMs);
     first = await client.waitIdle(address, { timeoutMs: Math.max(1000, readyLimit - (now() - readyAt)) });
   }

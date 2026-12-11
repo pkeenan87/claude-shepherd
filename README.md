@@ -1,19 +1,14 @@
 # claude-shepherd
 
-claude-shepherd is a Claude Code plugin for changes too big for one chat. You describe the work, Claude Code (Opus) plans it and you approve the plan, then every ticket is built by a separate herdr sub-agent on the model that fits its difficulty, checked, reviewed, and committed on its own branch. Every model call is ledgered and priced, and budgets stop spend before it runs away. It never pushes, opens a pull request or merges: that is yours.
-
-It is [pi-chef](https://github.com/pkeenan87/pi-chef) rebuilt as a plugin. Claude Code is the main session; `pi` is only a worker for tickets that run on a Pi model or a local model.
+In a Claude Code session inside Herdr, describe the change you want.
 
 ```text
-/shepherd:plan <what to build>   interview, spec, tickets rated by difficulty, optional --worktree, then approval
-/shepherd:build                  one herdr sub-agent per ticket: checks, review, one commit each
-/shepherd:review                 checks, static scan, single- or multi-model parallel review with consensus badges
-/shepherd:ship                   branch preflight, PR body generator, and confirmation-gated --push / --pr
-/shepherd:cleanup                preview and clean stale worktrees, merged local/remote branches, closed plans
-/shepherd:status                 active plan, ticket progress, spend, and prompt-cache warmth
-/shepherd:cost                   spend by model, job, task, and ticket against budgets (with API-equiv savings)
-/shepherd:plans                  list, switch to, or close tasks
+/shepherd:plan Add retries to failed imports and test the timeout
 ```
+
+Choose **Approve and build** to run the tickets and review the branch, or **Approve only** to save the plan for later. Confirm the plan when prompted. Shepherd records one commit per ticket. You decide when to ship.
+
+Use `/shepherd:status` for progress and `/shepherd:cost` for spend. If an agent needs input, open it in Herdr’s agents list.
 
 ## Requirements
 
@@ -74,23 +69,28 @@ Then add a `pricing` row for every model you use (a model with no row has an unk
 
 | Command | Effect |
 |---|---|
-| `/shepherd:plan <request>` | Claude Code reads the code, interviews you only on decisions, writes a technical spec and tickets (each rated `low`, `medium` or `high`), and `shepherd` validates them. You approve the plan; Claude Code asks you to confirm, and nothing builds without it. |
-| `/shepherd:build` | Builds the approved tickets in dependency order, one commit each, on `<branchPrefix>/<task name>` cut from the default branch. |
-| `/shepherd:review` | Runs your setup commands and checks, a static scan, and a model review in a sub-agent; writes a numbered report. Offers to fix the findings: in a tab on `models.medium` (cheaper than this chat), or here. |
-| `/shepherd:cost` | Spend by model, job and task, against the budgets. |
-| `/shepherd:plans` | List open tasks, switch to one, or close one. |
+| `/shepherd:plan <request>` | Inspect the proposed tickets and models before approving. |
+| `/shepherd:build` | Build or resume an approved plan, then review the branch. |
+| `/shepherd:review` | Rerun checks, scan the diff and request advisory model feedback. |
+| `/shepherd:status` | See the current ticket and spend. |
+| `/shepherd:cost` | Break down spend by model, job and ticket. |
+| `/shepherd:plans` | List, switch or close plans. |
+| `/shepherd:ship` | Preview a pull request. Pushing or opening it requires a separate confirmation. |
+| `/shepherd:cleanup` | Preview stale branches, worktrees and plans. |
 
-The same work is available as a CLI (`shepherd plan|build|review|fix|cost|plans|task|status`, mostly with `--json`); the skills call it. Details: [docs/commands.md](docs/commands.md).
+The standalone CLI keeps `shepherd build` and `shepherd review` separate for scripts. See [all commands](docs/commands.md).
 
 ## How a build works
 
-A ticket goes to `models.low`, `models.medium` or `models.high` by its difficulty. A failed ticket climbs to the next model (`routing.maxEscalations` rungs) and the build stops when none is left. After a ticket's checks pass, `models.review` reads its diff in a second sub-agent and scores each finding 1 to 10 for likelihood and severity; a finding with risk of 20 or more sends the ticket back once, then fails it. shepherd, not the agent, makes every commit.
+Shepherd selects a model by ticket difficulty and escalates failures within the configured limit. It runs checks before each commit. By default, straightforward low-difficulty tickets that pass on the first try can share the final branch review. Set [`review.tickets`](docs/configuration.md#review) to `true` for a separate review on every ticket.
+
+**Review passed · no checks ran** means the scan found no blockers. It gives no evidence that tests passed. A later commit makes the earlier pass outdated.
 
 **Sub-agents.** Each ticket, review and fix runs as `hc run`, a child of the herdr terminal Claude Code is in. It shows in herdr's agents list and has no pane of its own, so your screen stays yours. Set `build.visibleTabs: true` to open each one in a labelled tab beside you instead (the terminal then needs a `herdr.space` label).
 
 **Permissions.** Agents start in their auto mode (`claude --permission-mode auto`, `grok --permission-mode auto`, `agy --mode auto`, `cursor-agent --auto-review`, `codex --approve-for-me`): safe tool calls, the ticket's checks included, run without asking and risky ones are stopped. shepherd also trusts the repo folder for them (`cursor-agent --trust`; agy's, grok's and codex's trust prompt is answered). gemini and opencode have no auto mode and may still ask; see [configuration](docs/configuration.md#agents). When an agent asks, `shepherd build` prints a line such as `Ticket 02 is waiting for you in herdr sub-agent <name> (agents list)`. Open that agent in herdr and answer; the build carries on when it does. No agent runs with a "skip all permissions" flag.
 
-**Guards.** While a build is in progress a `PreToolUse` hook refuses `git push`, branch switches and `git worktree` changes from Claude Code's own Bash tool, and a ticket child cannot do them either. "In progress" holds from the first ticket until the build is done or stopped, also between the `shepherd build --once` runs the skill makes. If a build was killed and left the guard on, run the build again to finish or stop it, or close the task (`shepherd task close <name> --force`). Nothing pushes, opens a PR or merges.
+**Guards.** While a build is in progress a `PreToolUse` hook refuses `git push`, branch switches and `git worktree` changes from Claude Code's own Bash tool, and a ticket child cannot do them either. "In progress" holds from the first ticket until the build is done or stopped, also between manual `shepherd build --once` runs. If a build was killed and left the guard on, run the build again to finish or stop it, or close the task (`shepherd task close <name> --force`). Nothing pushes, opens a PR or merges.
 
 ## Cost tracking and budgets
 
@@ -111,7 +111,7 @@ It sets `statusLine` in `~/.claude/settings.json` to a small launcher in `~/.cla
 
 ## Herdr panel
 
-An optional side panel in the herdr app edits `~/.claude/shepherd.yaml` for you (models per difficulty, with Cursor's models offered as buttons; the local server; budgets), lists the project's plans and shows today's and the plan's cost by model. A bar at the top always names the plan the repo is on, its state and what it has spent against `budgets.taskUsd`. Install it from the plugin, with nothing to build:
+The optional Herdr panel lists agents waiting for input first. Click **Answer** to open the agent. Plans and costs appear above the collapsed model settings. The panel edits `~/.claude/shepherd.yaml` for you (models per difficulty, with Cursor's models offered as buttons; the local server; budgets), lists the project's plans and shows today's and the plan's cost by model. A bar at the top always names the plan the repo is on, its state and what it has spent against `budgets.taskUsd`. Install it from the plugin, with nothing to build:
 
 ```bash
 ! shepherd herdr-install                     # inside Claude Code: the plugin's bin/ is on its Bash PATH

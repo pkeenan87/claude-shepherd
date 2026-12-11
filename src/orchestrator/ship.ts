@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fromMicroUsd, toMicroUsd } from "../config.js";
 import type { CommandResult, TaskState } from "../domain.js";
+import { isSetup, outdatedPass } from "../review/review.js";
 import { redact } from "../redact.js";
 import { dirtyPaths } from "./build.js";
 import { budgetState } from "./budget.js";
@@ -59,6 +60,7 @@ function buildPrBody(
   task: TaskState | undefined,
   commits: { sha: string; subject: string }[],
   spendLine: string | undefined,
+  reviewStale: boolean,
 ): string {
   const lines: string[] = [];
   const spec = task ? ctx.store.readText(task.taskId, SPEC_FILE) : undefined;
@@ -73,10 +75,13 @@ function buildPrBody(
       lines.push(`- [${mark}] **${tk.id}** ${redact(tk.title)}${run?.commit ? ` (\`${run.commit.slice(0, 7)}\`)` : ""}`);
     }
   }
-  if (task?.review) {
+  if (reviewStale) {
+    lines.push("", "## Review & Verification", "- Review outdated. Run `/shepherd:review` on this revision.");
+  } else if (task?.review) {
     lines.push("", "## Review & Verification");
-    const passedChecks = task.review.checks.filter((c) => c.ran && c.exitCode === 0).length;
-    lines.push(`- Review: ${task.review.passed ? "passed" : "findings open"} (${passedChecks}/${task.review.checks.length} checks passed)`);
+    const checks = task.review.checks.filter((check) => !isSetup(check));
+    const passedChecks = checks.filter((c) => c.ran && c.exitCode === 0).length;
+    lines.push(`- Review: ${task.review.passed ? "passed" : "findings open"} (${checks.length ? `${passedChecks}/${checks.length} checks passed` : "no checks ran"})`);
     if (task.review.modelReview?.parts?.length) {
       const reviewers = task.review.modelReview.parts.map((p) => p.reviewedBy).filter(Boolean);
       if (reviewers.length > 0) lines.push(`- Model reviewers: ${reviewers.join(", ")}`);
@@ -117,7 +122,7 @@ export function runShip(ctx: WorkflowContext, options: ShipOptions = {}): Promis
       warnings.push(`${tickets.length - ticketsDone} of ${tickets.length} plan ticket(s) are not built yet.`);
     }
     const headSha = await ctx.git.head().catch(() => undefined);
-    const reviewStale = Boolean(open?.review?.passed && open.review.headSha && headSha && open.review.headSha !== headSha);
+    const reviewStale = outdatedPass(open?.review, headSha);
     const reviewPassed = open?.review ? (reviewStale ? null : open.review.passed) : null;
     if (open && open.review && !open.review.passed) {
       blockers.push("The latest `/shepherd:review` did not pass. Fix blocking findings and re-run review first.");
@@ -133,7 +138,7 @@ export function runShip(ctx: WorkflowContext, options: ShipOptions = {}): Promis
       : undefined;
 
     const prTitle = buildPrTitle(open, branch, commits);
-    const prBody = buildPrBody(ctx, open, commits, spendLine);
+    const prBody = buildPrBody(ctx, open, commits, spendLine, reviewStale);
     const ready = blockers.length === 0;
     const data: ShipData = {
       branch,
@@ -192,7 +197,7 @@ export function runShip(ctx: WorkflowContext, options: ShipOptions = {}): Promis
       "",
       `- Commits ahead of \`${base}\`: ${commits.length}`,
       ...(tickets.length > 0 ? [`- Tickets: ${ticketsDone}/${tickets.length} done`] : []),
-      `- Review: ${reviewPassed === true ? "passed ✓" : reviewPassed === false ? "blocked ✗" : "not run"}`,
+      `- Review: ${reviewStale ? "outdated" : reviewPassed === true ? "passed ✓" : reviewPassed === false ? "blocked ✗" : "not run"}`,
       ...(spendLine ? [`- ${spendLine}`] : []),
       ...(blockers.length > 0 ? ["", "### Blockers", ...blockers.map((b) => `- ${b}`)] : []),
       ...(warnings.length > 0 ? ["", "### Warnings", ...warnings.map((w) => `- ${w}`)] : []),
