@@ -29,6 +29,7 @@ vi.mock("herdr", () => ({
   props: vi.fn(() => null),
   focused: vi.fn(() => null),
   spaces: vi.fn(() => []),
+  agents: vi.fn(() => []),
   machines: vi.fn(() => []),
   terminals: vi.fn(() => []),
   knownAgents: vi.fn(async () => []),
@@ -310,26 +311,31 @@ describe("panel main.js wiring", () => {
     expect(panel.busy.has("catalog")).toBe(false);
   });
 
-  it("Build opens shepherd build in a visible tab (tab.new) of the focused space, not a paneless sub-agent", () => {
+  it("Build types /shepherd:build into the space's Claude Code session (as /shepherd:build), never a paneless hc run", async () => {
     const panel = makePanel();
     panel.machine = null;
     panel.root = "/repo";
-    panel.clis.set("", { cli: ["/usr/bin/node", "/app/shepherd-config.mjs"], shepherd: ["/usr/bin/node", "/app/dist/shepherd.mjs"], resolvedNode: null });
-    herdr.focused.mockReturnValue({ space: "sp1", terminal: "t1" });
-    herdr.spaces.mockReturnValue([{ id: "sp1", machine: null, folder: "/repo" }]);
-    herdr.exec.mockClear();
+    herdr.focused.mockReturnValue({ space: "sp1", tab: "tb1", terminal: "t9" });
+    herdr.agents.mockReturnValue([{ address: "t7", app: "claude-code", space: "sp1", tab: "tb1", seq: 1, status: "idle", pane: "p7" }]);
+    herdr.exec.mockReset();
+    herdr.exec.mockResolvedValue({ code: 0, stdout: "{}", stderr: "" });
     herdr.run.mockClear();
-    panel.startBuildTab({ spawn: () => undefined, notify: NO_WRITE_NOTIFY });
-    expect(herdr.run).toHaveBeenCalledWith("tab.new", {
-      space: "sp1",
-      name: "shepherd build",
-      folder: "/repo",
-      argv: ["/usr/bin/node", "/app/dist/shepherd.mjs", "build"],
-      focus: true,
-    });
+    const spawned: Array<(cx: any) => Promise<void>> = [];
+    const cx = { spawn: (fn: any) => { spawned.push(fn); }, notify: NO_WRITE_NOTIFY };
+    panel.startBuild(cx);
+    await spawned[0](cx);
+    expect(herdr.exec).toHaveBeenCalledWith("hc", ["send", "t7", "--", "/shepherd:build"], { timeout: 15000 });
+    expect(herdr.run).toHaveBeenCalledWith("pane.focus", { pane: "p7" });
+
+    // No Claude Code session in the space: nothing is sent, the person is told.
+    herdr.exec.mockClear();
+    herdr.notify.mockClear();
+    herdr.agents.mockReturnValue([]);
+    panel.startBuild(cx);
+    expect(spawned).toHaveLength(1);
     expect(herdr.exec).not.toHaveBeenCalled();
+    expect(herdr.notify.mock.calls.at(-1)[0].body).toMatch(/No Claude Code session/);
     herdr.focused.mockReturnValue(null);
-    herdr.spaces.mockReturnValue([]);
   });
 
   it("runShepherdAction launches hc run directly on the clicked machine/root and peeks when requested", async () => {
