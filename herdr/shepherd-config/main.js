@@ -13,6 +13,7 @@ import {
   props,
   focused,
   spaces,
+  agents,
   machines,
   terminals,
   knownAgents,
@@ -29,7 +30,7 @@ import {
 import {
   THINKING_LEVELS,
   agentPick,
-  buildTabSpec,
+  claudeBuildTarget,
   clickedWriteTarget,
   ctxText,
   filterShepherdTerminals,
@@ -915,27 +916,30 @@ export default class ShepherdConfig extends View {
     this.mutate("cockpit", (root) => ["build-pause", "--cwd", root, ...(id ? ["--id", id] : [])], cx);
   }
 
-  // Build runs in a visible tab, not a paneless sub-agent: its tickets may stop on a permission prompt the person answers.
-  startBuildTab(cx) {
-    const root = this.root;
-    if (!root) return;
-    const spec = buildTabSpec({
-      root,
-      machine: this.machine,
-      entry: this.clis.get(this.machine ?? "") ?? null,
-      focused: focused(),
-      spaces: spaces(),
-    });
-    if (spec.error) {
-      notify({ title: "Shepherd build failed", body: spec.error, level: "error" });
+  // Build is /shepherd:build typed into the space's Claude Code session, so ticket sub-agents hang under that terminal
+  // and their permission prompts can be answered there. Never a paneless `hc run`.
+  startBuild(cx) {
+    if (!this.root) return;
+    const target = claudeBuildTarget({ agents: agents(), focused: focused(), machine: this.machine });
+    if (target.error) {
+      notify({ title: "Shepherd build not started", body: target.error, level: "warning" });
       return;
     }
-    try {
-      run("tab.new", spec);
-    } catch (e) {
-      notify({ title: "Shepherd build failed", body: String(e?.message ?? e), level: "error" });
-    }
-    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("hc", target.argv, { timeout: 15000 });
+        if (r.code !== 0) {
+          notify({ title: "Shepherd build not started", body: (r.stderr || r.stdout || `exit ${r.code}`).trim().slice(0, 200), level: "error" });
+          return;
+        }
+        try {
+          if (target.pane) run("pane.focus", { pane: target.pane });
+        } catch { /* showing the session is best-effort */ }
+        cx.notify();
+      } catch (e) {
+        notify({ title: "Shepherd build not started", body: String(e?.message ?? e), level: "error" });
+      }
+    });
   }
 
   runShepherdAction(action, args, cx, { peek = false } = {}) {
@@ -1345,7 +1349,7 @@ export default class ShepherdConfig extends View {
           id: "qa-build",
           label: current.phase === "PAUSED" ? "Resume" : "Build",
           accent: true,
-          onClick: (_e, cx) => this.startBuildTab(cx),
+          onClick: (_e, cx) => this.startBuild(cx),
         });
       }
       if (doneAll || current.phase === "REVIEWING") {

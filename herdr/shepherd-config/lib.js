@@ -265,16 +265,24 @@ export function shepherdActionArgv({ root, machine = null, entry = null, action,
   ];
 }
 
-// The panel's Build: `shepherd build` in a visible tab of the target's space (herdr's `tab.new`), as if typed there.
-// Its ticket sub-agents then hang under a terminal the person can see, so a permission prompt can be answered, and
-// the build's output stays readable after it ends (herdr keeps a shell in the tab). The space is the focused one when
-// it is on the target machine, else a space on that machine whose folder is the repo. No space: { error }.
-export function buildTabSpec({ root, machine = null, entry = null, focused = null, spaces = [], args = ["build"] }) {
-  const list = Array.isArray(spaces) ? spaces : [];
-  const current = focused?.space ? list.find((s) => s?.id === focused.space) : null;
-  const space = current && (current.machine ?? null) === machine ? current : findSpace(list, machine, root);
-  if (!space?.id) return { error: `No herdr space${machine ? ` on ${machine}` : ""} to open the build in: open one in ${root}.` };
-  return { space: space.id, name: "shepherd build", folder: root, argv: shepherdChildArgv(entry, args), focus: true };
+// The panel's Build runs exactly as /shepherd:build: it is typed into the Claude Code session of the focused space,
+// so the ticket sub-agents hang under that Claude Code terminal, where their permission prompts can be answered.
+// The session is a claude-code agent (herdr's agents()) on the target machine in the focused space: the focused one,
+// else one in the focused tab, else the most recently changed. A session blocked on its own prompt is not typed
+// into. No session: { error }.
+export function claudeBuildTarget({ agents = [], focused = null, machine = null }) {
+  const space = focused?.space;
+  if (!space) return { error: "No focused herdr space: focus the space whose Claude Code session should build." };
+  const mine = (Array.isArray(agents) ? agents : []).filter(
+    (a) => a?.app === "claude-code" && a.space === space && typeof a.address === "string" && machineOfAddress(a.address) === machine,
+  );
+  if (mine.length === 0) return { error: "No Claude Code session in this space: start `claude` in a terminal here, then click Build again." };
+  const pick =
+    mine.find((a) => a.focused) ??
+    mine.filter((a) => a.tab === focused.tab).sort((x, y) => (y.seq ?? 0) - (x.seq ?? 0))[0] ??
+    [...mine].sort((x, y) => (y.seq ?? 0) - (x.seq ?? 0))[0];
+  if (pick.status === "blocked") return { error: "The Claude Code session here is waiting on a prompt: answer it, then click Build again." };
+  return { terminal: pick.address, pane: pick.pane ?? null, argv: ["send", pick.address, "--", "/shepherd:build"] };
 }
 
 // A write is captured at click time (not re-read when the CLI is exec'd): the machine/root/entry a click ran
