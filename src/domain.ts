@@ -128,6 +128,8 @@ export interface CostRecord {
 }
 
 export interface CheckEvidence {
+  /** Older reviews identify setup only by the name prefix. */
+  stage?: "setup" | "check";
   name: string;
   command: string;
   args: string[];

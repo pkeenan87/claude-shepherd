@@ -72,10 +72,10 @@ const REVIEWER_PRESETS = [
   { label: "Fable + Astra", models: ["agent:claude/fable", "agent:codex/gpt-6-astra"] },
 ];
 const SECTIONS = [
-  ["models", "Models"],
-  ["local", "Local model"],
   ["plans", "Plans"],
   ["costs", "Costs"],
+  ["models", "Models"],
+  ["local", "Local model"],
 ];
 
 export default class ShepherdConfig extends View {
@@ -119,6 +119,8 @@ export default class ShepherdConfig extends View {
     } catch {
       this.collapsed = {};
     }
+
+    this.collapsed = { models: true, local: true, ...this.collapsed };
 
     // Allocate all InputStates and Select FocusHandle/ScrollHandle triples once in init(), never in render().
     this.inputs = {};
@@ -925,52 +927,37 @@ export default class ShepherdConfig extends View {
       notify({ title: "Shepherd build not started", body: target.error, level: "warning" });
       return;
     }
-    cx.spawn(async (cx) => {
-      try {
-        const r = await exec("hc", target.argv, { timeout: 15000 });
-        if (r.code !== 0) {
-          notify({ title: "Shepherd build not started", body: (r.stderr || r.stdout || `exit ${r.code}`).trim().slice(0, 200), level: "error" });
-          return;
-        }
-        try {
-          if (target.pane) run("pane.focus", { pane: target.pane });
-        } catch { /* showing the session is best-effort */ }
-        cx.notify();
-      } catch (e) {
-        notify({ title: "Shepherd build not started", body: String(e?.message ?? e), level: "error" });
-      }
-    });
+    this.launchAction("build", target.argv, cx, { pane: target.pane });
   }
 
-  runShepherdAction(action, args, cx, { peek = false } = {}) {
-    const machine = this.machine;
-    const root = this.root;
-    const entry = this.clis.get(machine ?? "") ?? null;
+  runShepherdAction(action, args, cx, options = {}) {
+    const { machine, root } = this;
     if (!root) return;
-    const argv = shepherdActionArgv({ root, machine, entry, action, args });
+    const entry = this.clis.get(machine ?? "") ?? null;
+    this.launchAction(action, shepherdActionArgv({ root, machine, entry, action, args }), cx, options);
+  }
+
+  launchAction(action, argv, cx, { pane, peek } = {}) {
+    if (this.busy.has("cockpit")) return;
+    this.busy.add("cockpit");
+    cx.notify();
     cx.spawn(async (cx) => {
       try {
         const r = await exec("hc", argv, { timeout: 15000 });
-        if (r.code !== 0) {
-          notify({
-            title: `Shepherd ${action} failed`,
-            body: (r.stderr || r.stdout || `exit ${r.code}`).trim().slice(0, 200),
-            level: "error",
-          });
-          return;
-        }
-        if (peek) {
-          try {
-            const parsed = JSON.parse(r.stdout || "{}");
-            if (typeof parsed?.address === "string" && parsed.address) {
-              run("terminal.peek", { terminal: parsed.address });
-            }
-          } catch { /* ignore non-json */ }
-        }
-        this.checkSubAgentAlerts(cx);
-        cx.notify();
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.code}`).trim().slice(0, 200));
+        try {
+          if (pane) run("pane.focus", { pane });
+          if (peek) {
+            const { address } = JSON.parse(r.stdout);
+            if (address) run("terminal.peek", { terminal: address });
+          }
+        } catch { /* The command succeeded even if the terminal cannot be shown. */ }
+        if (action !== "build") this.checkSubAgentAlerts(cx);
       } catch (e) {
         notify({ title: `Shepherd ${action} failed`, body: String(e?.message ?? e), level: "error" });
+      } finally {
+        this.busy.delete("cockpit");
+        cx.notify();
       }
     });
   }
@@ -1247,7 +1234,7 @@ export default class ShepherdConfig extends View {
           .child(div().flex_1())
           .child(div().text_size(11).text_color(summary.color ?? t.dim).child(summary.text ?? "")),
       )
-      .when(open, (el) => el.child(v_flex().gap(8).px(10).pb(10).child(body)));
+      .when(open, (el) => el.child(v_flex().gap(8).px(10).pb(10).child(body())));
   }
 
   // ---- live sub-agent activity strip
@@ -1260,6 +1247,7 @@ export default class ShepherdConfig extends View {
       return null;
     }
     if (active.length === 0) return null;
+    const waiting = active.filter((term) => term.status === "blocked").length;
     return v_flex()
       .id("sub-agents-strip")
       .gap(4)
@@ -1272,14 +1260,13 @@ export default class ShepherdConfig extends View {
         h_flex()
           .gap(6)
           .items_center()
-          .child(div().text_size(10).font_semibold().text_color(t.dim).child(`LIVE SUB-AGENTS (${active.length})`)),
+          .child(div().text_size(10).font_semibold().text_color(t.dim).child(waiting ? `${waiting} waiting for you` : `Agents (${active.length})`)),
       )
       .children(
-        active.map((term, idx) => {
+        active.map((term) => {
           const st = term.status ?? "working";
           const color = st === "blocked" ? t.blocked : st === "done" ? t.done : st === "working" ? t.working : t.dim;
           const dot = div().size(7).rounded(4).bg(color);
-          if (st === "working") dot.loop("opacity", { from: 0.3, to: 1, period: 1400 });
           const label = term.labels?.["shepherd.ticket"]
             ? `ticket ${term.labels["shepherd.ticket"]}`
             : term.labels?.["shepherd.review"]
@@ -1292,7 +1279,7 @@ export default class ShepherdConfig extends View {
                     ? `shepherd ${term.labels["shepherd.action"]}`
                     : term.name || term.address;
           return h_flex()
-            .id(`subagent-${idx}`)
+            .id(`subagent-${term.address}`)
             .gap(6)
             .px(6)
             .py(4)
@@ -1307,8 +1294,8 @@ export default class ShepherdConfig extends View {
                 .child(div().truncate().text_size(11).font_semibold().child(label))
                 .child(div().truncate().text_size(10).text_color(color).child(`${st}${term.program?.name ? ` · ${term.program.name}` : ""}`)),
             )
-            .child(this.button(`peek-${idx}`, "Peek", t, { selected: false, disabled: false, onClick: () => run("terminal.peek", { terminal: term.address }) }))
-            .child(this.button(`keep-${idx}`, "Keep", t, { selected: false, disabled: false, onClick: () => run("terminal.keep", { terminal: term.address }) }));
+            .child(this.button(`peek-${term.address}`, st === "blocked" ? "Answer" : "Peek", t, { selected: st === "blocked", disabled: false, onClick: () => run("terminal.peek", { terminal: term.address }) }))
+            .child(this.button(`keep-${term.address}`, "Keep", t, { selected: false, disabled: false, onClick: () => run("terminal.keep", { terminal: term.address }) }));
         }),
       );
   }
@@ -1329,14 +1316,12 @@ export default class ShepherdConfig extends View {
           id: "qa-approve",
           label: "Approve",
           accent: true,
-          disabled: cockpitBusy,
           onClick: (_e, cx) => this.approvePlan(current.id, cx),
         });
       } else if (d.liveBuild && !d.buildClaimRunning) {
         actions.push({
           id: "qa-pause",
           label: "Pause",
-          disabled: cockpitBusy,
           onClick: (_e, cx) => this.pauseBuild(current.id, cx),
         });
       } else if (
@@ -1356,14 +1341,14 @@ export default class ShepherdConfig extends View {
         actions.push({
           id: "qa-review",
           label: "Review",
-          accent: !d.latestReviewFile || d.reviewPassed === false,
+          accent: !d.latestReviewFile || d.reviewStale || d.reviewPassed === false,
           onClick: (_e, cx) => this.runShepherdAction("review", ["review"], cx),
         });
       }
       if (d.latestReviewFile) {
         actions.push({ id: "qa-vrev", label: "Report", onClick: () => this.openDoc(d.latestReviewFile) });
       }
-      if (d.latestReviewFile && (d.reviewFindings > 0 || d.reviewPassed === false)) {
+      if (d.latestReviewFile && !d.reviewStale && (d.reviewFindings > 0 || d.reviewPassed === false)) {
         actions.push({
           id: "qa-fix",
           label: "Fix",
@@ -1398,7 +1383,7 @@ export default class ShepherdConfig extends View {
           .gap(4)
           .flex_wrap()
           .items_center()
-          .children(actions.map((a) => this.button(a.id, a.label, t, { selected: false, disabled: !!a.disabled, accent: a.accent, onClick: a.onClick })))
+          .children(actions.map((a) => this.button(a.id, a.label, t, { selected: false, disabled: cockpitBusy, accent: a.accent, onClick: a.onClick })))
           .child(div().flex_1())
           .when(!!ctxPill, (el) =>
             el.child(
@@ -1446,9 +1431,7 @@ export default class ShepherdConfig extends View {
               .h(6)
               .children(
                 tickets.map((tk) => {
-                  const seg = div().flex_1().h(6).rounded(2).bg(colorFor(tk.status));
-                  if (tk.status === "in-progress") seg.loop("opacity", { from: 0.4, to: 1, period: 1200 });
-                  return seg;
+                  return div().flex_1().h(6).rounded(2).bg(colorFor(tk.status));
                 }),
               ),
           )
@@ -2177,8 +2160,8 @@ export default class ShepherdConfig extends View {
           .child(this.button("refresh", this.loading ? "…" : "↻", t, { selected: false, disabled: false, onClick: (_e, cx) => this.refresh(cx) })),
       )
       .child(planBar)
-      .child(this.cockpitBar(current, d, t))
       .when(!!subStrip, (el) => el.child(subStrip))
+      .child(this.cockpitBar(current, d, t))
       .when(!!tkBoard, (el) => el.child(tkBoard))
       .child(
         v_flex()
@@ -2189,7 +2172,7 @@ export default class ShepherdConfig extends View {
           .when(!!this.notes.versionSkew, (el) => el.child(this.banner(this.notes.versionSkew.text, t.working, t)))
           .children(d.errors.map((e) => this.banner(e, t.blocked, t)))
           .children(d.warnings.slice(0, 3).map((w) => div().px(10).pt(6).text_size(11).text_color(t.working).child(w)))
-          .children(SECTIONS.map(([id, title]) => this.section(id, title, summaries[id], bodies[id](), t))),
+          .children(SECTIONS.map(([id, title]) => this.section(id, title, summaries[id], bodies[id], t))),
       );
   }
 }

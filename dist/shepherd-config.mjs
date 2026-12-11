@@ -7658,7 +7658,7 @@ var DEFAULTS = {
   budgets: { taskUsd: 20, dailyUsd: 75, softWarningRatio: 0.8, unknownCallUsd: DEFAULT_UNKNOWN_CALL_USD, idleWarnMinutes: 60, idleWarnTokens: 1e5, idleAction: "warn" },
   checks: [],
   setup: [],
-  review: { model: true, tickets: true, timeoutMs: 3e5 },
+  review: { model: true, tickets: "auto", timeoutMs: 3e5 },
   pricing: [...DEFAULT_PRICING]
 };
 var KNOWN_KEYS = {
@@ -7910,7 +7910,7 @@ function normalizeRaw(input, where, ignored) {
   const review = section(out, "review", where);
   if (review) {
     if (review.model !== void 0 && typeof review.model !== "boolean") invalid(where, "review.model", "must be a boolean");
-    if (review.tickets !== void 0 && typeof review.tickets !== "boolean") invalid(where, "review.tickets", "must be a boolean");
+    if (review.tickets !== void 0 && review.tickets !== "auto" && typeof review.tickets !== "boolean") invalid(where, "review.tickets", "must be true, false or auto");
     checkNumber(review, "timeoutMs", where, { min: 1e3, integer: true }, "review");
     for (const key of ["reviewers", "highRiskReviewers"]) {
       const list = review[key];
@@ -9229,6 +9229,26 @@ function iso(ctx) {
   return ctx.now().toISOString();
 }
 
+// src/review/review.ts
+function outdatedPass(review, head) {
+  return Boolean(review?.passed && review.headSha && head && review.headSha !== head);
+}
+function isSetup(check) {
+  return check.stage ? check.stage === "setup" : check.name.startsWith("setup: ");
+}
+var SECRET_DIFF = new RegExp(
+  [
+    String.raw`\bsk-[A-Za-z0-9_-]{20,}`,
+    String.raw`\bAKIA[0-9A-Z]{16}\b`,
+    String.raw`\bghp_[A-Za-z0-9]{20,}`,
+    // Quoted literal values only, so `password = process.env.X` or `apiKey: string` do not match.
+    String.raw`\bpassword\s*[:=]\s*["'][^"'\s]{4,}["']`,
+    String.raw`\bapi[_-]?key\s*[:=]\s*["'][^"'\s]{8,}["']`,
+    "BEGIN [A-Z ]*PRIVATE KEY"
+  ].join("|"),
+  "i"
+);
+
 // src/orchestrator/tasks.ts
 var STOP_WORDS = new Set(
   "a an and are as at be but by can do does for from has have how i if in into is it its me my of on or our please so that the their then there these this those to us we want with would you your add make new need should could let lets just also some any".split(" ")
@@ -9305,10 +9325,13 @@ function stateText(state) {
   const total = state.plan?.tickets?.length || Object.keys(runs).length;
   const finished = Object.values(runs).filter((run) => run.status === "done").length;
   const failed = Object.values(runs).filter((run) => run.status === "failed").length;
-  if (state.review) return state.review.passed ? "reviewed, passed" : "reviewed, findings to fix";
   if (!state.build && Object.keys(runs).length === 0) return "plan approved, run /build";
   if (state.build?.currentTicket) return `building ticket ${state.build.currentTicket} (${finished}/${total} done)`;
   if (failed > 0) return `stopped, ${finished} of ${total} tickets done, ${failed} failed; /build resumes`;
+  if (state.review) {
+    if (!state.review.passed) return "review blocked";
+    return state.review.checks.some((check) => !isSetup(check)) ? "review passed" : "review passed \xB7 no checks ran";
+  }
   if (finished >= total && total > 0) return `built, ${total} tickets done; run /review`;
   return `building, ${finished} of ${total} tickets done`;
 }
@@ -9460,30 +9483,32 @@ function readRaw(file) {
 }
 function gitWorktreeRoots(cwd) {
   try {
-    const out = execFileSync("git", ["rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir"], {
+    const out = execFileSync("git", ["rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir", "--revs-only", "HEAD"], {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     });
-    const [top, commonRaw, dirRaw] = out.trim().split(/\r?\n/);
+    const [top, commonRaw, dirRaw, head] = out.trim().split(/\r?\n/);
     const root = top?.trim() || cwd;
     const resolvedCommon = commonRaw ? path5.resolve(cwd, commonRaw.trim()) : path5.join(root, ".git");
     const commonRoot = path5.basename(resolvedCommon) === ".git" ? path5.dirname(resolvedCommon) : root;
     const gitDir = dirRaw ? path5.resolve(cwd, dirRaw.trim()) : path5.join(root, ".git");
     const isWorktree = path5.resolve(gitDir) !== path5.resolve(resolvedCommon);
-    return { root, commonRoot, isWorktree, ...isWorktree ? { activePointer: path5.join(gitDir, "shepherd-active.json") } : {} };
+    return { root, commonRoot, isWorktree, head, ...isWorktree ? { activePointer: path5.join(gitDir, "shepherd-active.json") } : {} };
   } catch {
     return { root: cwd, commonRoot: cwd, isWorktree: false };
   }
 }
 function effective(cwd) {
-  const { root, commonRoot, isWorktree } = gitWorktreeRoots(cwd);
+  const roots = gitWorktreeRoots(cwd);
+  const { root, commonRoot, isWorktree } = roots;
   const { userPath, projectPath: ownProjectPath } = configPaths(root);
   const projectPath = !existsSync4(ownProjectPath) && isWorktree ? configPaths(commonRoot).projectPath : ownProjectPath;
+  const paths = { userPath, projectPath };
   const user = existsSync4(userPath) ? readRaw(userPath) : void 0;
   const project = existsSync4(projectPath) ? readRaw(projectPath) : void 0;
   try {
-    return { config: loadConfig(root, isWorktree ? commonRoot : void 0), errors: [], user, project };
+    return { roots, paths, config: loadConfig(root, isWorktree ? commonRoot : void 0), errors: [], user, project };
   } catch (error) {
     const config = parseConfig("");
     config.models = { ...config.models };
@@ -9499,7 +9524,7 @@ function effective(cwd) {
       const models = Array.isArray(user.local.models) ? user.local.models.filter((m) => isRecord2(m) && typeof m.id === "string" && typeof m.contextWindow === "number") : [];
       config.local = { baseUrl: user.local.baseUrl, models };
     }
-    return { config, errors: [messageOf2(error)], user, project };
+    return { roots, paths, config, errors: [messageOf2(error)], user, project };
   }
 }
 function fileView(file) {
@@ -9513,8 +9538,8 @@ function fileView(file) {
   }
   return view;
 }
-function contextFor(cwd, config) {
-  const { commonRoot, activePointer } = gitWorktreeRoots(cwd);
+function contextFor(cwd, { roots, config } = effective(cwd)) {
+  const { commonRoot, activePointer } = roots;
   return { cwd, config, store: new TaskStore(path5.join(commonRoot, config.workspaceDir), activePointer), now: () => /* @__PURE__ */ new Date() };
 }
 function modelRow(key, eff) {
@@ -9677,12 +9702,9 @@ function findLatestReviewFile(store, task) {
   }
 }
 function show(cwd) {
-  const { root, commonRoot, isWorktree } = gitWorktreeRoots(cwd);
   const eff = effective(cwd);
-  const { config } = eff;
-  const ownPaths = configPaths(root);
-  const paths = !existsSync4(ownPaths.projectPath) && isWorktree ? { ...ownPaths, projectPath: configPaths(commonRoot).projectPath } : ownPaths;
-  const ctx = contextFor(cwd, config);
+  const { config, paths, roots: { commonRoot, head } } = eff;
+  const ctx = contextFor(cwd, eff);
   const now = /* @__PURE__ */ new Date();
   const shepherd = shepherdHome();
   const workspace = path5.join(commonRoot, config.workspaceDir);
@@ -9695,8 +9717,11 @@ function show(cwd) {
   const plans = [...tasks.filter((task) => !isClosed(task)), ...tasks.filter(isClosed).slice(0, RECENT_CLOSED)].map((task) => planView(task, stored, spendByTask[task.taskId]));
   const active2 = plans.find((plan) => plan.active && !plan.closed);
   const activeTaskObj = active2 ? tasks.find((t) => t.taskId === active2.id) : void 0;
+  const reviewStale = outdatedPass(activeTaskObj?.review, head);
+  if (active2 && reviewStale && !activeTaskObj?.build?.currentTicket) active2.state = "Review outdated \xB7 run review";
   const agents = agentTable(config);
   const agentsBilling = Object.fromEntries(Object.entries(agents).map(([name, def]) => [name, def.billing ?? "api"]));
+  const buildClaimRunning = !!activeTaskObj && Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId));
   return {
     ok: true,
     cwd,
@@ -9721,11 +9746,12 @@ function show(cwd) {
     },
     plans,
     activeTickets: activeTicketViews(activeTaskObj),
-    buildClaimRunning: activeTaskObj ? Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId)) : false,
-    liveBuild: activeTaskObj ? Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId) || ctx.store.buildInProgress(activeTaskObj.taskId)) : false,
+    buildClaimRunning,
+    liveBuild: buildClaimRunning || !!activeTaskObj && ctx.store.buildInProgress(activeTaskObj.taskId),
     planFile: findPlanFile(commonRoot, ctx.store, activeTaskObj),
     latestReviewFile: findLatestReviewFile(ctx.store, activeTaskObj),
-    reviewPassed: activeTaskObj?.review ? activeTaskObj.review.passed : null,
+    reviewStale,
+    reviewPassed: reviewStale ? null : activeTaskObj?.review?.passed ?? null,
     reviewFindings: activeTaskObj?.review ? activeTaskObj.review.findings.length + (activeTaskObj.review.modelReview?.findings.length ?? 0) + (activeTaskObj.review.carried?.length ?? 0) : 0,
     sessionContext: latestSessionContext(shepherd, config, now),
     costs: {
@@ -10005,7 +10031,7 @@ async function currentBranch(cwd) {
   }
 }
 async function planActivate(cwd, id) {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const task = listTasks(ctx).find((item) => item.taskId === id);
   if (!task) return refuse(`No plan with id ${id}`);
   const name = displayName(task);
@@ -10016,7 +10042,7 @@ async function planActivate(cwd, id) {
   return { ...show(cwd), ok: true, ...note ? { note } : {} };
 }
 async function planClose(cwd, id, force = false) {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const task = listTasks(ctx).find((item) => item.taskId === id);
   if (!task) return refuse(`No plan with id ${id}`);
   const name = displayName(task);
@@ -10036,7 +10062,7 @@ async function planClose(cwd, id, force = false) {
   return { ...show(cwd), ok: true };
 }
 async function planApprove(cwd, id) {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const task = listTasks(ctx).find((item) => item.taskId === id);
   if (!task) return refuse(`No plan with id ${id}`);
   if (task.phase !== "AWAITING_PLAN_APPROVAL" || !task.plan) {
@@ -10051,7 +10077,7 @@ async function planApprove(cwd, id) {
   return { ...show(cwd), ok: true, note: `Approved plan v${version}.` };
 }
 async function buildPause(cwd, id) {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const targetId = id ?? ctx.store.readActive();
   const task = targetId ? listTasks(ctx).find((item) => item.taskId === targetId) : void 0;
   if (!task) return refuse("No active plan to pause.");

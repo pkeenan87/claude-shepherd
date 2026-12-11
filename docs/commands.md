@@ -4,10 +4,10 @@ Eight slash commands, backed by the `shepherd` CLI. A skill tells Claude Code wh
 
 | Command | Effect |
 |---|---|
-| `/shepherd:plan <request>` | Interview, spec, tickets, optional `--worktree`, then approve. Edits nothing. |
+| `/shepherd:plan <request>` | Review a draft and choose whether to build after approval. |
 | `/shepherd:plans [<name> \| close <name> \| --all]` | List, switch to, or close tasks. |
 | `/shepherd:status` | Concise dashboard of active task, ticket progress, spend, and cache warmth. |
-| `/shepherd:build` | Build the approved plan, one ticket at a time, one commit each, in herdr sub-agents. |
+| `/shepherd:build` | Build approved tickets in Herdr and review the branch on success. |
 | `/shepherd:review [--with <model>]...` | Checks, static scan and single- or multi-model parallel review with consensus badges. |
 | `/shepherd:ship` | Branch preflight, PR body generator, and confirmation-gated `--push` / `--pr`. |
 | `/shepherd:cleanup` | Preview and clean stale worktrees, merged local/remote branches, closed plan mirrors, and expired sessions. |
@@ -41,10 +41,10 @@ shepherd migrate-config [--force] [--json]
 `plan start "<request>"` opens a task, and prints the spec schema, the ticket rules and the ticket schema. Claude Code then:
 
 1. **Explores** the code that will change, read-only, and looks up facts itself.
-2. **Interviews** you with AskUserQuestion, only on decisions the code cannot answer: at most 7 questions in all, 2 to 4 options each, the recommended one first. A clear request skips the interview; what would have been asked becomes assumptions in the spec. Your answers go into the spec's `decisions`.
+2. **Asks** about unresolved decisions in one batch. A clear request skips the interview. Assumptions go in the spec.
 3. **Saves the spec** with `plan spec`: a technical plan (context, approach, files to change, reuse, decisions, assumptions, risks, verification) with the planner's rating of complexity and risk. Nothing scans the request for keywords; the rating is the planner's.
 4. **Saves the tickets** with `plan tickets`: vertical slices, each with a difficulty (`low`, `medium`, `high`), implementation steps, acceptance criteria and `checks`. The CLI rejects, and lists every problem at once: a duplicate id, a missing blocker, a cycle, a ticket without acceptance criteria, a ticket too big for its model's context (150000 tokens, or half the `contextWindow` of a local model), and a check that has shell syntax, is destructive, or is not a command on `PATH`.
-5. **Writes and shows** the plan. `plan tickets`, `plan show` and `plan approve` write the whole plan to `_plans/<task>.md` at the repo root, to read in herdr's Files panel or an editor; the folder has its own `.gitignore` (`*`), so plans never land in a ticket's commit or a review. The chat gets the path and the ticket table (`plan show`), then asks Approve, Change something, or Stop. Approving runs `shepherd plan approve`, which Claude Code asks you to confirm whatever a skill allows; that confirmation is the approval. `plan revise "<changes>"` sends the draft back for a full revised spec and tickets. `shepherd build` refuses a plan with no recorded approval.
+5. **Shows the plan** at `_plans/<task>.md` and lists the tickets and models. Choose **Approve and build**, **Approve only**, **Change** or **Stop**. Either approval runs `shepherd plan approve` with the host confirmation. Only the first choice starts the build. Change revises the draft for another review. Stop preserves the draft.
 
 Every request starts a new task: a finished active task is closed, an unfinished one is parked (`/shepherd:plans <name>` brings it back). `plan start` with no request resumes the plan in progress. Files go under `.shepherd/tasks/<id>/`: `plan.md`, `spec.md`, `interview.json`, `tickets/NN-slug.md`.
 
@@ -58,7 +58,11 @@ One request is one task, named from the request (`retry-ingest-parser`). The act
 
 ## /shepherd:build
 
-Runs the approved tickets in dependency order. It refuses an unapproved plan, a plan with no tickets, and a spent budget. Run it again to resume: done tickets are skipped. The skill runs `shepherd build --once --json` in the background, one ticket per call (a foreground Bash call is limited to 10 minutes), relays the result and runs it again until `data.done`. `shepherd build` with no `--once` builds every ticket in one process.
+The skill runs `shepherd build` in dependency order, then `shepherd review --json` once on success unless you ask for build only. A stopped build skips review. Resume with the same skill. Completed tickets are skipped.
+
+Scripts can run `shepherd build` alone or `shepherd build --once --json` for one ticket. Neither CLI command launches a branch review. Use `shepherd review` for that step.
+
+**Waiting for input.** Open the named agent in herdr’s agents list and answer its prompt. With `--json`, build, review and fix send these notices immediately to stderr and reserve stdout for the final JSON document. A host that buffers both streams may only show the notice after completion.
 
 **Needs herdr.** Claude Code must run in a [herdr](https://herdr.dev) terminal with `hc` working; otherwise the build stops (`NEEDS_HERDR`) before it touches git. Every ticket and its review run as `hc run` children of that terminal: paneless sub-agents in herdr's agents list, or labelled tabs with `build.visibleTabs`.
 
@@ -71,7 +75,7 @@ Runs the approved tickets in dependency order. It refuses an unapproved plan, a 
 1. **Route.** The ticket goes to `models.low`, `models.medium` or `models.high` by its difficulty. A Pi model needs `pi` on `PATH` (`NEEDS_PI`).
 2. **Run.** A Pi model runs as a `pi` of its own (with a ticket extension that applies the turn limit, the bash rules and your `local` provider). An agent (`agent:claude`) is that CLI: shepherd types the ticket in with "do not commit" and a file to write its summary and acceptance-criteria checklist to, waits for the turn, and waits while it is blocked on an approval from you (it prints which sub-agent is waiting). shepherd reads the summary file (else the tail of the screen). A commit the agent makes anyway is undone (`git reset --soft`); an agent that switched to another branch stops the ticket, and HEAD is left as it is. New files an agent leaves under `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.opencode/` or `.grok/` are not committed. A passed ticket's sub-agent is closed; a failed one stays to read. A Pi ticket's bash tool blocks `git push`, branch switches and `git worktree` changes.
 3. **Checks.** `setup` runs once per build, then the ticket's `checks` (else `config.checks`). A failure sends the output tail back to the same sub-agent for one retry. A check that cannot run fails the ticket without blaming the model.
-4. **Review.** With `review.tickets` on, `models.review` runs in its own sub-agent, reads the ticket and its diff (`git diff HEAD`) and writes findings to a file. Each finding is rated 1 to 10 for likelihood and severity; risk is the product, shown as `L7×S8=56`. Risk below 5 is dropped. A finding with risk 20 or more fails the ticket (one fix round, then it fails); lower ones are saved and listed as "carried from build" in the first `/shepherd:review` after the ticket was built. A review that cannot run, or edits the tree, is recorded as unavailable and the ticket is committed with a warning.
+4. **Review.** Under [the ticket review policy](configuration.md#review), when a ticket needs a separate review, `models.review` runs in its own sub-agent, reads the ticket and its diff (`git diff HEAD`) and writes findings to a file. Each finding is rated 1 to 10 for likelihood and severity; risk is the product, shown as `L7×S8=56`. Risk below 5 is dropped. A finding with risk 20 or more fails the ticket (one fix round, then it fails); lower ones are saved and listed as "carried from build" in the first `/shepherd:review` after the ticket was built. A review that cannot run, or edits the tree, is recorded as unavailable and the ticket is committed with a warning.
 5. **Commit.** The whole tree (the `.shepherd/` workspace excepted) is committed as `<id>: <title>` and the ticket file is marked done. A ticket with no checks is committed with a warning.
 
 A failed ticket climbs to the next rung with a different model (a rung naming the same model is skipped but counts as climbed; up to `routing.maxEscalations` rungs) and stops the build when none is left. A hand fix in the chat is re-checked and reviewed on the next build and committed if it passes.
@@ -86,7 +90,7 @@ Reviews what differs from the base (the build's recorded base, else the default 
 2. A static scan of the added lines (secrets, auth bypass, `eval`, TODO/FIXME).
 3. A model pass (`models.review`, off with `review.model: false`) in a herdr sub-agent that runs `git diff <merge-base>` itself and writes scored findings; those below risk 5 are dropped. Without herdr this stage is skipped and the report says so.
 
-`passed` means every setup step and check that is configured ran and exited 0 and the scan found nothing blocking (with no checks configured it can still pass, but the report says no test evidence exists); the model pass is advisory and never changes it. A blocking review is `REVIEW_BLOCKING` with exit 1. The report (also saved as `reports/review.md`) has the stage table, checks, numbered findings, and the plan's tickets.
+A review passes when configured setup and checks succeed and the scan finds no blockers. Model findings are advisory. **Passed · no checks ran** means there is no test evidence. Setup commands such as `npm ci` count separately. A blocking review returns `REVIEW_BLOCKING` and exit 1. The JSON result gives the saved report path in `data.report`. After another commit, the proposed PR marks the earlier passing review as outdated.
 
 **Fixing.** The skill asks what to do with the findings. `shepherd fix --tab` runs `models.medium` (a Pi model or an agent) in its own sub-agent: it fixes the findings in your working tree, then closes, and the result shows what it reported. Its spend is ledgered as "review fix" (an agent not metered shows as such), so your main session never pays for it. Nothing is committed: a commit the fixer makes anyway is undone with `git reset --soft`, and a branch switch is left alone and reported; a failed fix leaves its sub-agent open. `shepherd fix --list` prints the numbered findings with the rules, for Claude Code to fix in the chat.
 

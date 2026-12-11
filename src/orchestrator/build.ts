@@ -17,7 +17,7 @@ import { assertGraph, waves } from "./plan.js";
 import { ticketPrompt } from "./prompts.js";
 import { TURN_GRACE, type ChunkLimits } from "./turn-budget.js";
 import { climbed, modelFor, nextRung, routeFor } from "./routing.js";
-import { closeWarmTicketReview, reviewFailureDetail, reviewTicket, type TicketReviewOutcome } from "./ticket-review.js";
+import { closeWarmTicketReview, reviewFailureDetail, reviewTicket } from "./ticket-review.js";
 import { groupId, parseCriteriaMet, setTicketStatus, splitCheckLine, tickCriteria, ticketFileName, ticketsToGroups } from "./tickets.js";
 
 /** Phases /build may start or resume from. */
@@ -68,12 +68,12 @@ export interface NextChunkOptions {
 
 export type NextChunk =
   | { kind: "chunk"; ticket: Ticket; prompt: string; model: ModelRef; tier: Difficulty; previous?: TicketRun; limits: ChunkLimits; /** The attempt number of this ticket (1 for the first), for a tab name. */ attempt: number }
-  | { kind: "settled"; ticket: Ticket; sha: string; warning?: string }
+  | { kind: "settled"; ticket: Ticket; noChecks: boolean; sha: string; warning?: string }
   | { kind: "done" }
   | { kind: "stopped"; code: string; reason: string };
 
 export type ChunkFinish =
-  | { kind: "committed"; sha: string; elapsedMs: number; costUsd: number | null; costSplit: CostSplit; /** Part or all of the ticket ran on an agent that is not metered. */ notMetered?: boolean; review?: string; warning?: string }
+  | { kind: "committed"; sha: string; noChecks: boolean; elapsedMs: number; costUsd: number | null; costSplit: CostSplit; /** Part or all of the ticket ran on an agent that is not metered. */ notMetered?: boolean; review?: string; warning?: string }
   | { kind: "retry"; reason: "checks" | "review"; text: string }
   | { kind: "stopped"; reason: string; code: string };
 
@@ -262,7 +262,7 @@ interface CheckOutcome {
   evidence: CheckEvidence[];
   /** pass, or why not: a failing check, a check that could not run, or a failing setup step. */
   verdict: "pass" | "failed" | "unrunnable" | "setup";
-  /** No setup and no checks are configured for this ticket. */
+  /** No verification checks are configured. Setup alone provides no test evidence. */
   none: boolean;
 }
 
@@ -286,7 +286,7 @@ async function runChecks(ctx: WorkflowContext, state: TaskState, ticket: Ticket)
     ctx.progress?.(`Ticket ${ticket.id} check ${step.name}: ${!result.ran ? "did not run" : result.exitCode === 0 ? "passed" : `exit ${result.exitCode}`}${result.durationMs !== undefined ? ` (${formatDuration(result.durationMs)})` : ""}`);
   }
   const verdict = evidence.some((item) => !item.ran) ? "unrunnable" : evidence.some((item) => item.exitCode !== 0) ? "failed" : "pass";
-  return { evidence, verdict, none: setup.length === 0 && checks.length === 0 };
+  return { evidence, verdict, none: checks.length === 0 };
 }
 
 /** What the failing checks printed, clipped, for the model's one retry and for the ticket's error. */
@@ -339,21 +339,30 @@ const addSplit = (a: CostSplit | undefined, b: CostSplit): CostSplit =>
 // ---------------------------------------------------------------------------------------------------------------------
 // settling a ticket: checks, commit, bookkeeping
 
+function checkStatus(result: { noChecks: boolean }): string {
+  return result.noChecks ? "no checks ran" : "checks passed";
+}
+
 type Settled =
-  | { kind: "committed"; sha: string; warning?: string }
+  | { kind: "committed"; sha: string; noChecks: boolean; warning?: string }
   | { kind: "failed"; verdict: "failed" | "unrunnable" | "setup"; detail: string }
   | { kind: "review-failed"; record: TicketReviewRecord; text: string; final: boolean };
 
 /**
- * Runs the checks and, on a pass, the ticket's review (when `review` is given) and then commits the whole tree and
+ * Runs the checks and, on a pass, the applicable ticket review and then commits the whole tree and
  * marks the ticket done. Does not record failures: the caller decides whether a failure is final. A review that is
  * unavailable does not block the commit; it adds a warning.
  */
-async function settle(ctx: WorkflowContext, state: TaskState, ticket: Ticket, lastText: string, review?: () => Promise<TicketReviewOutcome | undefined>): Promise<Settled> {
+async function settle(ctx: WorkflowContext, state: TaskState, ticket: Ticket, lastText: string, run: TicketRun, retry: boolean): Promise<Settled> {
   const outcome = await runChecks(ctx, state, ticket);
   if (outcome.verdict !== "pass") return { kind: "failed", verdict: outcome.verdict, detail: failureDetail(outcome.evidence) };
   const warnings: string[] = [];
-  const reviewed = review ? await review() : undefined;
+  // Only defer a clean first attempt. A retry or hand fix still gets the full review gate.
+  const defer = ctx.config.review.tickets === "auto" && ctx.config.review.model &&
+    state.plan?.securitySensitive === false && ticketDifficulty(ticket) === "low" &&
+    run.tier === "low" && run.attempts === 1 && !run.reviews?.length && !retry && !outcome.none;
+  if (defer) ctx.progress?.(`Ticket ${ticket.id} · low difficulty, checks passed · leaving model feedback to branch review`);
+  const reviewed = defer ? undefined : await reviewTicket(ctx, state, ticket, run);
   if (reviewed) {
     await patch(ctx, state.taskId, ticket, (previous) => ({ ...previous, reviews: [...(previous.reviews ?? []), reviewed.record] }));
     if (reviewed.kind === "fail") {
@@ -374,7 +383,7 @@ async function settle(ctx: WorkflowContext, state: TaskState, ticket: Ticket, la
   // Recorded on the run (cleared when a later commit is verified), so the tables say Unverified rather than just done.
   const unverified = [outcome.none ? "no checks" : "", reviewed?.kind === "unavailable" ? "review unavailable" : ""].filter(Boolean).join(", ") || undefined;
   await patch(ctx, state.taskId, ticket, (previous) => ({ ...previous, unverified }));
-  return { kind: "committed", sha, ...(warnings.length ? { warning: warnings.join(" ") } : {}) };
+  return { kind: "committed", noChecks: outcome.none, sha, ...(warnings.length ? { warning: warnings.join(" ") } : {}) };
 }
 
 /** A ticket commit's subject; `nextChunk` finds a commit that /build made but did not record by it. */
@@ -462,13 +471,13 @@ export async function nextChunk(ctx: WorkflowContext, options: NextChunkOptions 
           failedBy: undefined,
           failedDiffHash: undefined,
           commit: sha,
-          unverified: "review overridden",
+          unverified: outcome.none ? "no checks, review overridden" : "review overridden",
           elapsedMs: (previous.elapsedMs ?? 0) + elapsed,
           attemptLog: [...(previous.attemptLog ?? []), { ...attempt(previous, began, elapsed, spent, "success"), provider: "", model: "review override" }],
         }));
         logTicket(ctx, state.taskId, ticket.id);
         const warning = `Ticket ${ticket.id} was committed with its failed review overridden; remaining findings are carried to /review.`;
-        return { kind: "settled", ticket, sha, warning };
+        return { kind: "settled", ticket, noChecks: outcome.none, sha, warning };
       }
       // A failed ticket with changes in the tree re-runs checks (+ review) before spending another model turn.
       // For a review failure, only re-check when the working tree actually changed since the failure (a real hand-fix).
@@ -480,7 +489,7 @@ export async function nextChunk(ctx: WorkflowContext, options: NextChunkOptions 
         const began = iso(ctx);
         // Nobody can say which model wrote a hand fix: the review runs without an implementer, and no model metric moves.
         const handFixed: TicketRun = { ...run, provider: undefined, model: undefined };
-        const settled = await settle(ctx, state, ticket, run.summary ?? "", () => reviewTicket(ctx, state, ticket, handFixed));
+        const settled = await settle(ctx, state, ticket, run.summary ?? "", handFixed, true);
         if (settled.kind === "committed" || settled.kind === "review-failed") {
           const spent = ticketSpend(ctx, state.taskId, ticket.id, began);
           const elapsed = Math.max(0, ctx.now().getTime() - new Date(began).getTime());
@@ -493,7 +502,7 @@ export async function nextChunk(ctx: WorkflowContext, options: NextChunkOptions 
               return { ...next, status: "done", error: undefined, failedBy: undefined, failedDiffHash: undefined, commit: settled.sha, attemptLog: [...(next.attemptLog ?? []), entry(next, "success")] };
             });
             logTicket(ctx, state.taskId, ticket.id);
-            ctx.progress?.(`Ticket ${ticket.id} · checks passed on your changes · committed ${settled.sha.slice(0, 7)}`);
+            ctx.progress?.(`Ticket ${ticket.id} · ${checkStatus(settled)} on your changes · committed ${settled.sha.slice(0, 7)}`);
             if (settled.warning) ctx.notify(settled.warning);
             continue;
           }
@@ -506,7 +515,7 @@ export async function nextChunk(ctx: WorkflowContext, options: NextChunkOptions 
           });
           editTicketFile(ctx, state.taskId, ticket, (markdown) => setTicketStatus(markdown, "failed"));
           logTicket(ctx, state.taskId, ticket.id);
-          ctx.progress?.(`Ticket ${ticket.id} · checks passed on your changes, but the review failed them; the next attempt gets its findings`);
+          ctx.progress?.(`Ticket ${ticket.id} · review failed on your changes. The next attempt gets the findings.`);
           return await prepare(ctx, ctx.store.load(state.taskId) ?? state, ticket, options);
         }
         // The failure text goes to the next model.
@@ -690,7 +699,7 @@ export async function finishChunk(ctx: WorkflowContext, ticketId: string, result
       return { kind: "stopped", code: "ABORTED", reason: `Stopped while ticket ${ticketId} was running. It stays in progress; /build resumes it.` };
     }
 
-    const settled = await settle(ctx, state, ticket, result.lastText, () => reviewTicket(ctx, state, ticket, run));
+    const settled = await settle(ctx, state, ticket, result.lastText, run, options.final === true);
     if (settled.kind === "committed") {
       await closeWarmTicketReview(state.taskId, ticketId);
       const m = measure();
@@ -700,7 +709,7 @@ export async function finishChunk(ctx: WorkflowContext, ticketId: string, result
       }, release);
       logTicket(ctx, state.taskId, ticketId);
       const done = ctx.store.load(state.taskId)?.ticketRuns?.[ticketId];
-      return { kind: "committed", sha: settled.sha, elapsedMs: done?.elapsedMs ?? m.elapsed, costUsd: done ? done.costUsd : m.spent.total, costSplit: done?.costSplit ?? { implementer: m.spent.implementer, review: m.spent.review }, ...(done?.notMetered || m.spent.notMetered ? { notMetered: true } : {}), ...(done?.reviews?.length ? { review: reviewLabel(done) } : {}), ...(settled.warning ? { warning: settled.warning } : {}) };
+      return { kind: "committed", noChecks: settled.noChecks, sha: settled.sha, elapsedMs: done?.elapsedMs ?? m.elapsed, costUsd: done ? done.costUsd : m.spent.total, costSplit: done?.costSplit ?? { implementer: m.spent.implementer, review: m.spent.review }, ...(done?.notMetered || m.spent.notMetered ? { notMetered: true } : {}), ...(done?.reviews?.length ? { review: reviewLabel(done) } : {}), ...(settled.warning ? { warning: settled.warning } : {}) };
     }
 
     if (settled.kind === "review-failed" && !settled.final) {
@@ -849,7 +858,7 @@ export function buildReport(ctx: WorkflowContext, stopped?: string): string {
     `${b.unknownRecords > 0 ? "≈" : ""}${formatUsd(fromMicroUsd(toMicroUsd(b.knownUsd) + toMicroUsd(b.estimatedUnknownUsd)))}`;
   const budgetLine = `Spend: task ${spentText(budget.task)} / $${ctx.config.budgets.taskUsd} · today ${spentText(budget.daily)} / $${ctx.config.budgets.dailyUsd}`;
   const finished = tickets.every((ticket) => state.ticketRuns?.[ticket.id]?.status === "done");
-  const next = finished ? "Next: /review to check the branch, then push and open the PR yourself (git push, then origin pr create or gh pr create)." : `Next: ${stopped ?? "run /build to continue."} /build resumes from here.`;
+  const next = finished ? "Next: /review to check the branch." : `Next: ${stopped ?? "run /build to continue."} /build resumes from here.`;
   return [`### Build${state.build ? ` · ${state.build.branch}` : ""} · ${doneCount}/${tickets.length} done`, "", "| Ticket | Title | Difficulty | Model | Review | Time | Cost | Result |", "| --- | --- | --- | --- | --- | --- | --- | --- |", ...rows, totalRow, ...(unreviewed.length ? ["", ...unreviewed] : []), "", budgetLine, next].join("\n");
 }
 
@@ -994,7 +1003,7 @@ async function buildLoop(getWorkflow: () => BuildWorkflow, driver: BuildDriver, 
         worked = chunk.ticket;
         const workflow = getWorkflow();
         const afterStatus = workflow.buildStatus?.();
-        workflow.progress(`Ticket ${chunk.ticket.id} · checks passed · review overridden · committed ${chunk.sha.slice(0, 7)}${afterStatus ? ` · ${afterStatus.done}/${afterStatus.total} done · task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
+        workflow.progress(`Ticket ${chunk.ticket.id} · ${checkStatus(chunk)} · review overridden · committed ${chunk.sha.slice(0, 7)}${afterStatus ? ` · ${afterStatus.done}/${afterStatus.total} done · task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
         if (chunk.warning) workflow.progress(chunk.warning);
         if (options.once) {
           finishedOne = true;
@@ -1062,7 +1071,7 @@ async function buildLoop(getWorkflow: () => BuildWorkflow, driver: BuildDriver, 
         built += 1;
         const afterStatus = workflow.buildStatus?.();
         const split = result.review ? ` (impl ${result.notMetered && !result.costSplit.implementer ? "not metered" : usdCell(result.costSplit.implementer)} · review ${usdCell(result.costSplit.review)})` : "";
-        workflow.progress(`Ticket ${chunk.ticket.id} · ${ticketDifficulty(chunk.ticket)} · ${ranModelText(chunk.model.provider, chunk.model.id)} · ${formatDuration(workflow.now().getTime() - began)} · ${result.notMetered && !result.costUsd ? "not metered" : formatUsd(result.costUsd)}${split} · checks passed${result.review ? ` · review ${result.review}` : ""} · committed ${result.sha.slice(0, 7)}${afterStatus ? ` · ${afterStatus.done}/${afterStatus.total} done · task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
+        workflow.progress(`Ticket ${chunk.ticket.id} · ${ticketDifficulty(chunk.ticket)} · ${ranModelText(chunk.model.provider, chunk.model.id)} · ${formatDuration(workflow.now().getTime() - began)} · ${result.notMetered && !result.costUsd ? "not metered" : formatUsd(result.costUsd)}${split} · ${checkStatus(result)}${result.review ? ` · review ${result.review}` : ""} · committed ${result.sha.slice(0, 7)}${afterStatus ? ` · ${afterStatus.done}/${afterStatus.total} done · task ${formatUsd(afterStatus.taskSpentUsd)}` : ""}`);
         if (result.warning) workflow.progress(result.warning);
         if (options.once) {
           finishedOne = true;
@@ -1087,7 +1096,7 @@ async function buildLoop(getWorkflow: () => BuildWorkflow, driver: BuildDriver, 
     /* the result below still says how the build ended */
   }
   if (stopped) return fail(code, stopped);
-  return done(`Built ${built} ticket(s). Run /review to check the branch, then push and open the PR yourself (git push, then origin pr create or gh pr create).`);
+  return done(`Built ${built} ticket(s). Run /review to check the branch.`);
 }
 
 /** The result of a `once` run: what happened to the ticket, what comes next, and the table when the build is over. */
@@ -1137,9 +1146,9 @@ function onceResult(getWorkflow: () => BuildWorkflow, ran: { worked: Ticket | un
     ...(report ? { report } : {}),
   });
   if (stopped) return { ok: false, code, text: stopped, data: data("stopped") };
-  if (!finishedOne) return { ok: true, text: "All tickets are built. Run /review to check the branch, then push and open the PR yourself.", data: data("done") };
+  if (!finishedOne) return { ok: true, text: "All tickets are built. Run /review to check the branch.", data: data("done") };
   const progress = status ? ` (${status.done}/${status.total} done)` : "";
-  const text = next ? `Ticket ${worked!.id} is built${progress}. Next: ticket ${next.id} (${next.title}); run /build again.` : `Ticket ${worked!.id} is built${progress}, the last one. Run /review to check the branch, then push and open the PR yourself.`;
+  const text = next ? `Ticket ${worked!.id} is built${progress}. Next: ticket ${next.id} (${next.title}); run /build again.` : `Ticket ${worked!.id} is built${progress}, the last one. Run /review to check the branch.`;
   return { ok: true, text, data: data("committed") };
 }
 

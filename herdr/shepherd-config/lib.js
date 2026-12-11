@@ -95,7 +95,7 @@ export function filterShepherdTerminals(list) {
     const labels = term?.labels;
     if (!labels || typeof labels !== "object") return false;
     return Object.keys(labels).some((key) => key.startsWith("shepherd."));
-  });
+  }).sort((a, b) => Number(b.status === "blocked") - Number(a.status === "blocked"));
 }
 
 // What an exec of the CLI gives back as one document: the JSON it printed, or an { ok: false, error }.

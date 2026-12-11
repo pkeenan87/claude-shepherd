@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { reviewMarkdown } from "../src/orchestrator/review-report.js";
 import { reviewDiff } from "../src/review/review.js";
 
 async function review(diff: string, checks: { name: string; command: string; args: string[] }[] = [], run?: (c: string, a: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) {
@@ -11,6 +12,24 @@ async function review(diff: string, checks: { name: string; command: string; arg
   });
 }
 describe("review summary", () => {
+  it.each([0, 1])("keeps setup separate from %i checks even when a check name starts with setup", async (count) => {
+    const step = { name: "install", command: "npm", args: ["ci"] };
+    const report = await reviewDiff({
+      diff: "+const x = 1;",
+      cwd: "/tmp",
+      planAcceptance: [],
+      setup: [step],
+      checks: count ? [{ name: "setup: smoke test", command: "npm", args: ["test"] }] : [],
+      runner: { run: async () => ({ code: 0, stdout: "", stderr: "" }) },
+    });
+    expect(report.passed).toBe(true);
+    expect(report.summary).toContain(count ? "1 check(s)" : "no checks ran");
+    const markdown = reviewMarkdown(report);
+    expect(markdown).toContain("1 step ok");
+    expect(markdown).toContain(count ? "1 of 1 passed" : "none ran");
+    if (!count) expect(markdown).not.toContain("Commit and push");
+  });
+
   it("passes a review without checks and blocking findings, but says there is no test evidence", async () => {
     const report = await review("+const x = 1;\n");
     expect(report.passed).toBe(true);

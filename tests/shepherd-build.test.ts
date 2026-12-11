@@ -53,7 +53,11 @@ async function setup(options: { config?: string; tickets?: number; fake?: FakeHe
   const fake = fakeHerdrClient({
     onSend: (tab: FakeTab, text: string) => {
       const out = /Write ONLY a JSON object to (\S+\.json)/.exec(text)?.[1];
-      if (out) {
+      const report = /Write ONLY a JSON array of findings to (\S+\.json)/.exec(text)?.[1];
+      if (report) {
+        mkdirSync(path.dirname(report), { recursive: true });
+        writeFileSync(report, JSON.stringify(review.findings));
+      } else if (out) {
         reviewPrompts.push(text);
         mkdirSync(path.dirname(out), { recursive: true });
         writeFileSync(out, JSON.stringify({ summary: review.summary, findings: review.findings }));
@@ -116,10 +120,26 @@ async function setup(options: { config?: string; tickets?: number; fake?: FakeHe
     const root = path.join(repo, ".shepherd", "tasks");
     return path.join(root, readdirSync(root)[0]!);
   };
-  return { home, repo, cli, approved, fake, review, reviewPrompts, checks, taskDir };
+  return { home, repo, cli, cliOptions, approved, fake, review, reviewPrompts, checks, taskDir };
 }
 
 describe("shepherd build --once", () => {
+  it("reports a blocked worker before it resumes and keeps stdout valid JSON", async () => {
+    const t = await setup({ fake: { turn: () => ["blocked", "blocked", "done"] } });
+    await t.approved(1);
+    let out = "";
+    const notices: string[] = [];
+    const waits: number[] = [];
+    const code = await main(["build", "--once", "--json"], {
+      out: (text) => { out += text; },
+      err: (text) => notices.push(text),
+    }, t.cliOptions({ herdrTimings: { sleep: async () => { waits.push(notices.length); } } }));
+    expect(code).toBe(0);
+    expect(JSON.parse(out).ok).toBe(true);
+    expect(waits.slice(0, 2)).toEqual([1, 1]);
+    expect(notices[0]).toContain("Ticket 01 is waiting for you in herdr sub-agent");
+  });
+
   it("builds exactly one ticket to its end, reports what comes next, and the next run builds the next", async () => {
     const t = await setup();
     await t.approved();
@@ -142,7 +162,7 @@ describe("shepherd build --once", () => {
     expect(second.json?.data).toMatchObject({ ticket: { id: "02" }, outcome: "committed", done: true });
     expect(second.json?.data?.next).toBeUndefined();
     expect(second.json?.data?.report).toContain("| 02 | Step 02 | medium |");
-    expect(second.json?.text).toContain("push and open the PR yourself");
+    expect(second.json?.text).toContain("Run /shepherd:review to check the branch");
 
     // Nothing left: the table again, done.
     const third = await t.cli(["build", "--once", "--json"]);
@@ -166,6 +186,21 @@ describe("shepherd build --once", () => {
 });
 
 describe("shepherd build", () => {
+  it("builds two checked low tickets and reviews the branch with one reviewer", async () => {
+    const t = await setup();
+    await t.approved(2, { "01": { difficulty: "low" }, "02": { difficulty: "low" } });
+    const build = await t.cli(["build"]);
+    expect(build.code, build.err).toBe(0);
+    expect(t.fake.tabs).toHaveLength(2);
+    expect(t.checks.calls).toBe(2);
+    const review = await t.cli(["review", "--json"]);
+    expect(review.json, review.out).toMatchObject({ ok: true, data: { passed: true, findings: [] } });
+    expect(t.fake.tabs).toHaveLength(3);
+    expect(t.fake.tabs[2]!.sends[0]).toContain("array of findings");
+    expect(t.checks.calls).toBe(3);
+    expect(existsSync(path.join(t.taskDir(), "reports", "review.md"))).toBe(true);
+  });
+
   it("without --once builds every ticket, streaming progress lines to stdout, then the table", async () => {
     const t = await setup();
     await t.approved();

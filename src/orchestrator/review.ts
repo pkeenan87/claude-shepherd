@@ -256,6 +256,6 @@ async function runReview(ctx: WorkflowContext, overrides?: TicketModel[]): Promi
   const result = (message: string): CommandResult =>
     report.passed ? { ok: true, text: message, data: report } : { ok: false, code: "REVIEW_BLOCKING", text: `${message}\nFix the problems, then /shepherd:review again. Nothing was committed or pushed.`, data: report };
   // Without a chat block the result is the report: a model stage that could not run must stay in it.
-  if (items.length === 0 && report.passed && (!!ctx.report || !report.modelReview?.error)) return result(report.checks.length === 0 ? "Review passed: no checks ran, no findings." : `Review passed: ${report.checks.length} check(s), no findings.`);
+  if (items.length === 0 && report.passed && (!!ctx.report || !report.modelReview?.error)) return result(checks.length === 0 ? "Review passed: no checks ran, no findings." : `Review passed: ${checks.length} check(s), no findings.`);
   return result(text);
 }

@@ -5,7 +5,7 @@
  * so a Claude Code skill can run it in the background, relay the result and loop (a foreground Bash call is limited to 10 minutes).
  *
  * With `--json` stdout is exactly one JSON document whose `text` carries the progress lines and the result line; the lines
- * are not streamed. The build claim is released on every exit path; SIGINT and SIGTERM release it, clear the build-in-progress marker, kill the open tabs and exit 130.
+ * are buffered. Requests for user input also go to stderr immediately. The build claim is released on every exit path; SIGINT and SIGTERM release it, clear the build-in-progress marker, kill the open tabs and exit 130.
  */
 import { rungOf, type CommandResult, type Difficulty } from "../domain.js";
 import { createHerdrClient, type HerdrClient } from "../herdr/client.js";
@@ -29,10 +29,11 @@ export const BUILD_USAGE = "Usage: shepherd build [--once] [--with <model>] [--o
 export type OpenSession = (extras: Partial<WorkflowOptions>) => Promise<{ workflow: Workflow; root: string; config: WorkflowConfig } | { problem: string; code?: string }>;
 
 /** Wraps a client to remember which tabs this build opened and has not closed, so a signal can close them. */
-export function tracked(inner: HerdrClient): { client: HerdrClient; open: Set<string> } {
+export function tracked(inner: HerdrClient, notices?: CliIo["err"]): { client: HerdrClient; open: Set<string> } {
   const open = new Set<string>();
   const client: HerdrClient = {
     ...inner,
+    ...(notices ? { onBlocked: (message: string) => notices(`${words(redact(message))}\n`) } : {}),
     self: () => inner.self(),
     run: async (options) => {
       const address = await inner.run(options);
@@ -126,7 +127,7 @@ export async function buildCommand(rest: string[], io: CliIo, options: CliOption
   };
   const env = options.env ?? process.env;
   const inner = options.herdr ?? createHerdrClient({ env });
-  const { client, open: openTabs } = tracked(inner);
+  const { client, open: openTabs } = tracked(inner, json ? io.err : undefined);
   const piAvailable = options.piAvailable ?? (() => piOnPath(env));
   const cursorFlavor = options.cursorFlavor ?? probeCursorFlavor;
   const modePath = options.ticketModePath ?? ticketModePath();

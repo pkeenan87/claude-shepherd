@@ -65,7 +65,7 @@
 #   maxTicketTurns: 100       # assistant turns a /build ticket attempt may take before it is told to wrap up
 
 ## ---------------------------------------------------------------------------------------------------------------
-## The review model: the per-ticket review of /build gates each commit, and /review adds an advisory model pass.
+## Ticket reviews can block commits. Branch model feedback is advisory.
 ## Optional multi-model /review panel (runs distinct providers in parallel with cross-model consensus):
 ##   reviewers:
 ##     - { model: "agent:codex/gpt-6.2-astra", name: Astra, focus: "correctness and edge cases" }
@@ -74,7 +74,7 @@
 ##   highRiskReviewers: ["agent:codex/gpt-6.2-astra"]
 
 # review:
-#   tickets: true           # false: no per-ticket review in /build at all
+#   tickets: auto           # Skip straightforward low tickets with passing checks. true reviews all, false skips all.
 #   model: true             # false: /review runs the checks and the static scan only
 #   timeoutMs: 300000       # one per-ticket review turn (never less than 15 minutes; /review has no limit of its own)
 

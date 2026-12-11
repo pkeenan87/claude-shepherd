@@ -109,7 +109,7 @@ Budgets count every priced call: your Claude Code session, Pi-worker models (inc
 
 | Key | Default | Meaning |
 |---|---|---|
-| `tickets` | `true` | `false` turns off the per-ticket review in `/shepherd:build`. |
+| `tickets` | `auto` | Defer model feedback to branch review only for low tickets on their first low attempt with passing checks, no retry, a plan unmarked for security or high risk, and branch model review enabled. `true` reviews every ticket. `false` skips ticket reviews. |
 | `model` | `true` | `false` makes `/shepherd:review` run only setup, checks and the static scan. |
 | `timeoutMs` | `300000` | How long one per-ticket review turn may take (>= 1000), but never less than 15 minutes. The `/shepherd:review` model pass and a fix run have no limit of their own beyond herdr's turn cap. |
 | `reviewers` | unset | Optional list of reviewers for multi-model `/shepherd:review` (strings or `{ model, name?, focus? }`). Distinct providers run in parallel; cross-model findings are fuzzy-deduped with consensus badges. |

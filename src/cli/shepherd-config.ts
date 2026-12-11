@@ -24,6 +24,7 @@ import { assertGraph } from "../orchestrator/plan.js";
 import { freezeApproval } from "../orchestrator/planning.js";
 import { closeTask, displayName, isClosed, listTasks, stateText, unfinishedTasks } from "../orchestrator/tasks.js";
 import { contextMismatch, probeLocalContext, serverOrigin } from "../providers/local-context.js";
+import { outdatedPass } from "../review/review.js";
 import { containsSecret, redact } from "../redact.js";
 import { dailyRecordsOf, readJson, registeredRepos, shepherdHome } from "../shepherd-home.js";
 import { TaskStore, atomicWrite } from "../storage/store.js";
@@ -74,6 +75,8 @@ function readRaw(file: string): Json | undefined {
 }
 
 interface Effective {
+  roots: ReturnType<typeof gitWorktreeRoots>;
+  paths: { userPath: string; projectPath: string };
   config: WorkflowConfig;
   errors: string[];
   /** Raw mappings of the two files (undefined when missing or unreadable). */
@@ -82,20 +85,20 @@ interface Effective {
 }
 
 /** Resolves the git repo's common root and per-worktree active pointer so the panel sees shared tasks inside linked worktrees. */
-function gitWorktreeRoots(cwd: string): { root: string; commonRoot: string; isWorktree: boolean; activePointer?: string } {
+function gitWorktreeRoots(cwd: string): { root: string; commonRoot: string; isWorktree: boolean; head?: string; activePointer?: string } {
   try {
-    const out = execFileSync("git", ["rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir"], {
+    const out = execFileSync("git", ["rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir", "--revs-only", "HEAD"], {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const [top, commonRaw, dirRaw] = out.trim().split(/\r?\n/);
+    const [top, commonRaw, dirRaw, head] = out.trim().split(/\r?\n/);
     const root = top?.trim() || cwd;
     const resolvedCommon = commonRaw ? path.resolve(cwd, commonRaw.trim()) : path.join(root, ".git");
     const commonRoot = path.basename(resolvedCommon) === ".git" ? path.dirname(resolvedCommon) : root;
     const gitDir = dirRaw ? path.resolve(cwd, dirRaw.trim()) : path.join(root, ".git");
     const isWorktree = path.resolve(gitDir) !== path.resolve(resolvedCommon);
-    return { root, commonRoot, isWorktree, ...(isWorktree ? { activePointer: path.join(gitDir, "shepherd-active.json") } : {}) };
+    return { root, commonRoot, isWorktree, head, ...(isWorktree ? { activePointer: path.join(gitDir, "shepherd-active.json") } : {}) };
   } catch {
     return { root: cwd, commonRoot: cwd, isWorktree: false };
   }
@@ -103,13 +106,15 @@ function gitWorktreeRoots(cwd: string): { root: string; commonRoot: string; isWo
 
 /** The config as the loader gives it. A rejected file does not stop the panel: the defaults (plus what the user file says) are shown with the error. */
 function effective(cwd: string): Effective {
-  const { root, commonRoot, isWorktree } = gitWorktreeRoots(cwd);
+  const roots = gitWorktreeRoots(cwd);
+  const { root, commonRoot, isWorktree } = roots;
   const { userPath, projectPath: ownProjectPath } = configPaths(root);
   const projectPath = !existsSync(ownProjectPath) && isWorktree ? configPaths(commonRoot).projectPath : ownProjectPath;
+  const paths = { userPath, projectPath };
   const user = existsSync(userPath) ? readRaw(userPath) : undefined;
   const project = existsSync(projectPath) ? readRaw(projectPath) : undefined;
   try {
-    return { config: loadConfig(root, isWorktree ? commonRoot : undefined), errors: [], user, project };
+    return { roots, paths, config: loadConfig(root, isWorktree ? commonRoot : undefined), errors: [], user, project };
   } catch (error) {
     const config = parseConfig("");
     config.models = { ...config.models };
@@ -122,7 +127,7 @@ function effective(cwd: string): Effective {
       const models = Array.isArray(user.local.models) ? (user.local.models as unknown[]).filter((m): m is LocalModelConfig => isRecord(m) && typeof m.id === "string" && typeof m.contextWindow === "number") : [];
       config.local = { baseUrl: user.local.baseUrl, models };
     }
-    return { config, errors: [messageOf(error)], user, project };
+    return { roots, paths, config, errors: [messageOf(error)], user, project };
   }
 }
 
@@ -139,8 +144,8 @@ function fileView(file: string): Json {
 }
 
 /** A minimal context for the orchestrator helpers that only read the store, the clock and the config. */
-function contextFor(cwd: string, config: WorkflowConfig): WorkflowContext {
-  const { commonRoot, activePointer } = gitWorktreeRoots(cwd);
+function contextFor(cwd: string, { roots, config } = effective(cwd)): WorkflowContext {
+  const { commonRoot, activePointer } = roots;
   return { cwd, config, store: new TaskStore(path.join(commonRoot, config.workspaceDir), activePointer), now: () => new Date() } as unknown as WorkflowContext;
 }
 
@@ -346,12 +351,9 @@ function findLatestReviewFile(store: TaskStore, task: TaskState | undefined): st
 
 /** Everything the panel draws. */
 export function show(cwd: string): Json {
-  const { root, commonRoot, isWorktree } = gitWorktreeRoots(cwd);
   const eff = effective(cwd);
-  const { config } = eff;
-  const ownPaths = configPaths(root);
-  const paths = !existsSync(ownPaths.projectPath) && isWorktree ? { ...ownPaths, projectPath: configPaths(commonRoot).projectPath } : ownPaths;
-  const ctx = contextFor(cwd, config);
+  const { config, paths, roots: { commonRoot, head } } = eff;
+  const ctx = contextFor(cwd, eff);
   const now = new Date();
   const shepherd = shepherdHome();
   const workspace = path.join(commonRoot, config.workspaceDir);
@@ -365,9 +367,12 @@ export function show(cwd: string): Json {
   const plans = [...tasks.filter((task) => !isClosed(task)), ...tasks.filter(isClosed).slice(0, RECENT_CLOSED)].map((task) => planView(task, stored, spendByTask[task.taskId]));
   const active = plans.find((plan) => plan.active && !plan.closed);
   const activeTaskObj = active ? tasks.find((t) => t.taskId === active.id) : undefined;
+  const reviewStale = outdatedPass(activeTaskObj?.review, head);
+  if (active && reviewStale && !activeTaskObj?.build?.currentTicket) active.state = "Review outdated · run review";
   const agents = agentTable(config);
   const agentsBilling = Object.fromEntries(Object.entries(agents).map(([name, def]) => [name, def.billing ?? "api"]));
 
+  const buildClaimRunning = !!activeTaskObj && Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId));
   return {
     ok: true,
     cwd,
@@ -392,11 +397,12 @@ export function show(cwd: string): Json {
     },
     plans,
     activeTickets: activeTicketViews(activeTaskObj),
-    buildClaimRunning: activeTaskObj ? Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId)) : false,
-    liveBuild: activeTaskObj ? Boolean(ctx.store.liveBuildClaim(activeTaskObj.taskId) || ctx.store.buildInProgress(activeTaskObj.taskId)) : false,
+    buildClaimRunning,
+    liveBuild: buildClaimRunning || (!!activeTaskObj && ctx.store.buildInProgress(activeTaskObj.taskId)),
     planFile: findPlanFile(commonRoot, ctx.store, activeTaskObj),
     latestReviewFile: findLatestReviewFile(ctx.store, activeTaskObj),
-    reviewPassed: activeTaskObj?.review ? activeTaskObj.review.passed : null,
+    reviewStale,
+    reviewPassed: reviewStale ? null : activeTaskObj?.review?.passed ?? null,
     reviewFindings: activeTaskObj?.review
       ? activeTaskObj.review.findings.length + (activeTaskObj.review.modelReview?.findings.length ?? 0) + (activeTaskObj.review.carried?.length ?? 0)
       : 0,
@@ -744,7 +750,7 @@ async function currentBranch(cwd: string): Promise<string | undefined> {
  * click in a panel should not change the working tree. The result says so when the task's branch is not the one out.
  */
 export async function planActivate(cwd: string, id: string): Promise<Json> {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const task = listTasks(ctx).find((item) => item.taskId === id);
   if (!task) return refuse(`No plan with id ${id}`);
   const name = displayName(task);
@@ -757,7 +763,7 @@ export async function planActivate(cwd: string, id: string): Promise<Json> {
 
 /** `/plans close <name>`. A plan with tickets not built, or a build that has not passed review, needs `force` (the prompt of /plans close). */
 export async function planClose(cwd: string, id: string, force = false): Promise<Json> {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const task = listTasks(ctx).find((item) => item.taskId === id);
   if (!task) return refuse(`No plan with id ${id}`);
   const name = displayName(task);
@@ -779,7 +785,7 @@ export async function planClose(cwd: string, id: string, force = false): Promise
 
 /** Approves a draft plan directly from the Herdr panel (a human click is the approval, no host hook needed). */
 export async function planApprove(cwd: string, id: string): Promise<Json> {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const task = listTasks(ctx).find((item) => item.taskId === id);
   if (!task) return refuse(`No plan with id ${id}`);
   if (task.phase !== "AWAITING_PLAN_APPROVAL" || !task.plan) {
@@ -796,7 +802,7 @@ export async function planApprove(cwd: string, id: string): Promise<Json> {
 
 /** Pauses an interrupted or between-tickets build and lifts the build-in-progress guard directly from the panel. */
 export async function buildPause(cwd: string, id?: string): Promise<Json> {
-  const ctx = contextFor(cwd, effective(cwd).config);
+  const ctx = contextFor(cwd);
   const targetId = id ?? ctx.store.readActive();
   const task = targetId ? listTasks(ctx).find((item) => item.taskId === targetId) : undefined;
   if (!task) return refuse("No active plan to pause.");

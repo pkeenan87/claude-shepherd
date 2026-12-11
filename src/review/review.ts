@@ -2,6 +2,14 @@ import { redact } from "../redact.js";
 import type { CheckEvidence, Finding, ReviewReport } from "../domain.js";
 import { assertCommandSafe, commandLine } from "../sandbox.js";
 
+export function outdatedPass(review: ReviewReport | undefined, head: string | undefined): boolean {
+  return Boolean(review?.passed && review.headSha && head && review.headSha !== head);
+}
+
+export function isSetup(check: CheckEvidence): boolean {
+  return check.stage ? check.stage === "setup" : check.name.startsWith("setup: ");
+}
+
 export interface CheckRunner {
   run(command: string, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }>;
 }
@@ -149,7 +157,7 @@ export async function reviewDiff(options: {
   for (const [index, step] of steps.entries()) {
     options.onStage?.(`setup step ${index + 1} of ${steps.length}: ${commandLine(step.command, step.args)}`);
     const outcome = await runOne({ ...step, name: `setup: ${step.name}` });
-    checks.push(outcome.evidence);
+    checks.push({ ...outcome.evidence, stage: "setup" });
     if (outcome.finding) {
       findings.push(outcome.finding);
       setupFailed = true;
@@ -167,7 +175,7 @@ export async function reviewDiff(options: {
       });
   const checksMs = now() - checksStarted;
   for (const outcome of outcomes) {
-    checks.push(outcome.evidence);
+    checks.push({ ...outcome.evidence, stage: "check" });
     if (outcome.finding) findings.push(outcome.finding);
   }
   if (options.checks.length === 0) {
@@ -205,6 +213,6 @@ export async function reviewDiff(options: {
     checks,
     diff: redact(options.diff),
     stages: { ...((options.setup ?? []).length > 0 ? { setup: { elapsedMs: setupMs } } : {}), checks: { elapsedMs: checksMs } },
-    summary: passed ? (checks.length === 0 ? `Review passed with no blocking findings; ${noChecksNote}.` : `Review passed with ${checks.length} check(s) and no blocking findings.`) : `Review did not pass: ${why.join("; ")}.`,
+    summary: passed ? (outcomes.length === 0 ? `Review passed with no blocking findings; ${noChecksNote}.` : `Review passed with ${outcomes.length} check(s) and no blocking findings.`) : `Review did not pass: ${why.join("; ")}.`,
   };
 }

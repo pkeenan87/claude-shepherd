@@ -7624,7 +7624,7 @@ var DEFAULTS = {
   budgets: { taskUsd: 20, dailyUsd: 75, softWarningRatio: 0.8, unknownCallUsd: DEFAULT_UNKNOWN_CALL_USD, idleWarnMinutes: 60, idleWarnTokens: 1e5, idleAction: "warn" },
   checks: [],
   setup: [],
-  review: { model: true, tickets: true, timeoutMs: 3e5 },
+  review: { model: true, tickets: "auto", timeoutMs: 3e5 },
   pricing: [...DEFAULT_PRICING]
 };
 var KNOWN_KEYS = {
@@ -7876,7 +7876,7 @@ function normalizeRaw(input, where, ignored) {
   const review = section(out, "review", where);
   if (review) {
     if (review.model !== void 0 && typeof review.model !== "boolean") invalid(where, "review.model", "must be a boolean");
-    if (review.tickets !== void 0 && typeof review.tickets !== "boolean") invalid(where, "review.tickets", "must be a boolean");
+    if (review.tickets !== void 0 && review.tickets !== "auto" && typeof review.tickets !== "boolean") invalid(where, "review.tickets", "must be true, false or auto");
     checkNumber(review, "timeoutMs", where, { min: 1e3, integer: true }, "review");
     for (const key of ["reviewers", "highRiskReviewers"]) {
       const list = review[key];
