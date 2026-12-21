@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { priceFor, type PricingRow } from "./config.js";
-import { AGENT_DEFAULT_PROVIDER, DEFAULT_PRICING, inferProviderForModel } from "./pricing-defaults.js";
+import { AGENT_DEFAULT_PROVIDER, DEFAULT_PRICING, inferProviderForModel, isTierModelId } from "./pricing-defaults.js";
 import { shepherdHome } from "./shepherd-home.js";
 import { atomicWrite } from "./storage/store.js";
 
@@ -71,18 +71,18 @@ interface CuratedEntry {
 
 const CURATED: Record<string, CuratedEntry[]> = {
   claude: [
-    { id: "opus", label: "Claude Opus (alias)", note: "highest reasoning" },
-    { id: "sonnet", label: "Claude Sonnet (alias)", note: "balanced default" },
-    { id: "haiku", label: "Claude Haiku (alias)", note: "fast & low cost" },
-    { id: "fable", label: "Claude Fable (alias)", note: "deep advisor" },
-    { id: "opusplan", label: "Claude OpusPlan (alias)", note: "opus plan, sonnet build" },
-    { id: "best", label: "Claude Best (alias)" },
     { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
     { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
     { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
+    { id: "opus", label: "Claude Opus (alias)", note: "highest reasoning" },
+    { id: "sonnet", label: "Claude Sonnet (alias)", note: "balanced default" },
+    { id: "haiku", label: "Claude Haiku (alias)", note: "fast & low cost" },
+    { id: "fable", label: "Claude Fable (alias)", note: "deep advisor" },
+    { id: "opusplan", label: "Claude OpusPlan (alias)", note: "opus plan, sonnet build" },
+    { id: "best", label: "Claude Best (alias)" },
   ],
   codex: [
     { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", note: "most capable" },
@@ -262,7 +262,7 @@ export function piModelCatalog(pricing: readonly PricingRow[] = DEFAULT_PRICING,
   const out: AgentModelOption[] = [];
   for (const row of rows) {
     const value = `${row.provider}/${row.model}`;
-    if (seen.has(value)) continue;
+    if (seen.has(value) || isTierModelId(row.model)) continue;
     seen.add(value);
     const active = priceFor(rows, row.provider, row.model, at) ?? row;
     out.push({

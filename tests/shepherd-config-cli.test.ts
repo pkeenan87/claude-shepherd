@@ -77,6 +77,47 @@ describe("shepherd-config CLI", () => {
     });
   });
 
+  describe("advisor.model", () => {
+    it("unset, shows the review model; set, shows its own", () => {
+      expect((show(project) as Doc).advisor).toMatchObject({ value: "agent:claude/opus", source: "default", kind: "agent", agent: "claude", set: false, shadowedByProject: false });
+      const r = setKey(project, "advisor.model", "agent:codex/gpt-6.3-astra") as Doc;
+      expect(r.ok).toBe(true);
+      expect(loadConfig(project).advisor.model).toBe("agent:codex/gpt-6.3-astra");
+      expect(r.advisor).toMatchObject({ value: "agent:codex/gpt-6.3-astra", source: "user", kind: "agent", agent: "codex", agentModel: "gpt-6.3-astra", set: true });
+    });
+
+    it("an empty value unsets it: an emptied section goes, advisor.plan stays", () => {
+      user("advisor:\n  model: openai/gpt-6.3-astra\nbudgets:\n  taskUsd: 7\n");
+      expect((setKey(project, "advisor.model", "") as Doc).advisor.set).toBe(false);
+      expect(readUser()).not.toContain("advisor");
+      user("advisor:\n  model: openai/gpt-6.3-astra\n  plan: false\n");
+      expect((setKey(project, "advisor.model", "") as Doc).ok).toBe(true);
+      expect(readUser()).toContain("plan: false");
+      expect(readUser()).not.toContain("model:");
+    });
+
+    it("refuses what is not a model and writes nothing", () => {
+      const r = setKey(project, "advisor.model", "agent:nope") as Doc;
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain("unknown agent");
+      expect(existsSync(userFile())).toBe(false);
+    });
+
+    it("a project advisor section replaces the user's, and a rejected file still shows the user's value", () => {
+      user("advisor:\n  model: openai/gpt-6.3-astra\n");
+      writeFileSync(path.join(project, ".shepherd", "config.yaml"), "advisor:\n  plan: false\n");
+      expect((show(project) as Doc).advisor).toMatchObject({ value: "agent:claude/opus", source: "default", set: false, shadowedByProject: true });
+      writeFileSync(path.join(project, ".shepherd", "config.yaml"), "advisor:\n  model: xai/grok-5\n");
+      expect((show(project) as Doc).advisor).toMatchObject({ value: "xai/grok-5", source: "project", set: true, shadowedByProject: true });
+      rmSync(path.join(project, ".shepherd", "config.yaml"));
+      user("advisor:\n  model: agent:nope\n");
+      const bad = show(project) as Doc;
+      expect(bad.errors[0]).toContain("agent:nope");
+      expect(bad.advisor).toMatchObject({ value: "agent:nope", source: "user", set: true });
+      expect(bad.advisor.problem).toContain("unknown agent");
+    });
+  });
+
   describe("set", () => {
     it("on the commented template keeps every comment and the result loads", () => {
       const template = readFileSync(path.join(__dirname, "..", "templates", "shepherd.yaml"), "utf8");

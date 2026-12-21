@@ -22,7 +22,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TokenUsage } from "../domain.js";
-import { canonicalModelId, inferProviderForModel } from "../pricing-defaults.js";
+import { canonicalModelId, inferProviderForModel, tierModelId } from "../pricing-defaults.js";
 
 /** Usage of one model since the last `collect()`. `provider` is the pricing provider (`anthropic`, `openai`, `google`, `xai`, `cursor`). */
 export interface AgentCall {
@@ -76,6 +76,8 @@ interface Totals {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** The part of `cacheWrite` written to the 1-hour cache. */
+  cacheWrite1h: number;
   requests: number;
 }
 
@@ -88,7 +90,7 @@ interface Found {
 
 type Snapshot = Map<string, number>;
 
-const ZERO: Totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0 };
+const ZERO: Totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, requests: 0 };
 
 const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
@@ -162,11 +164,13 @@ type Before = (start: number, value: Record<string, unknown>) => boolean;
 function claudeMessages(buffer: Buffer, before: Before): Map<string, Found> {
   const earlierMax = new Map<string, Totals>();
   const afterMax = new Map<string, Found>();
+  const fast = new Set<string>();
   const maxTotals = (a: Totals, b: Totals): Totals => ({
     input: Math.max(a.input, b.input),
     output: Math.max(a.output, b.output),
     cacheRead: Math.max(a.cacheRead, b.cacheRead),
     cacheWrite: Math.max(a.cacheWrite, b.cacheWrite),
+    cacheWrite1h: Math.max(a.cacheWrite1h, b.cacheWrite1h),
     requests: 1,
   });
   for (const { start, value } of lines(buffer)) {
@@ -176,7 +180,10 @@ function claudeMessages(buffer: Buffer, before: Before): Map<string, Found> {
     const id = typeof message.id === "string" ? message.id : undefined;
     if (!id) continue;
     const usage = isRecord(message.usage) ? message.usage : {};
-    const totals: Totals = { input: num(usage.input_tokens), output: num(usage.output_tokens), cacheRead: num(usage.cache_read_input_tokens), cacheWrite: num(usage.cache_creation_input_tokens), requests: 1 };
+    const created = isRecord(usage.cache_creation) ? usage.cache_creation : {};
+    const cacheWrite = num(usage.cache_creation_input_tokens);
+    const totals: Totals = { input: num(usage.input_tokens), output: num(usage.output_tokens), cacheRead: num(usage.cache_read_input_tokens), cacheWrite, cacheWrite1h: Math.min(num(created.ephemeral_1h_input_tokens), cacheWrite), requests: 1 };
+    if (usage.speed === "fast") fast.add(id);
     if (before(start, value)) {
       const prev = earlierMax.get(id);
       earlierMax.set(id, prev ? maxTotals(prev, totals) : totals);
@@ -190,8 +197,11 @@ function claudeMessages(buffer: Buffer, before: Before): Map<string, Found> {
   const found = new Map<string, Found>();
   for (const [id, item] of afterMax) {
     const prev = earlierMax.get(id);
+    // The price tier is the whole message's, so a delta past the boundary stays in it.
+    const whole = prev ? maxTotals(prev, item.totals) : item.totals;
+    const model = tierModelId(item.provider, item.model, { promptTokens: whole.input + whole.cacheRead + whole.cacheWrite, fast: fast.has(id) });
     if (!prev) {
-      found.set(id, item);
+      found.set(id, { ...item, model });
       continue;
     }
     const delta: Totals = {
@@ -199,10 +209,11 @@ function claudeMessages(buffer: Buffer, before: Before): Map<string, Found> {
       output: Math.max(0, item.totals.output - prev.output),
       cacheRead: Math.max(0, item.totals.cacheRead - prev.cacheRead),
       cacheWrite: Math.max(0, item.totals.cacheWrite - prev.cacheWrite),
+      cacheWrite1h: Math.max(0, item.totals.cacheWrite1h - prev.cacheWrite1h),
       requests: 0,
     };
     if (delta.input + delta.output + delta.cacheRead + delta.cacheWrite > 0) {
-      found.set(id, { provider: item.provider, model: item.model, totals: delta });
+      found.set(id, { provider: item.provider, model, totals: delta });
     }
   }
   return found;
@@ -223,14 +234,14 @@ function codexSession(buffer: Buffer, before: Before, repos: string[]): Found | 
     else if (value.type === "event_msg" && payload.type === "token_count" && isRecord(payload.info) && isRecord(payload.info.total_token_usage)) {
       const total = payload.info.total_token_usage;
       const cached = num(total.cached_input_tokens);
-      const now: Totals = { input: Math.max(0, num(total.input_tokens) - cached), output: num(total.output_tokens), cacheRead: cached, cacheWrite: 0, requests: 0 };
+      const now: Totals = { input: Math.max(0, num(total.input_tokens) - cached), output: num(total.output_tokens), cacheRead: cached, cacheWrite: 0, cacheWrite1h: 0, requests: 0 };
       if (before(start, value)) base = now;
       else if (now.input !== last.input || now.output !== last.output || now.cacheRead !== last.cacheRead) requests += 1;
       last = now;
     }
   }
   if (cwd === undefined || !repos.some((repo) => samePath(repo, cwd!))) return undefined;
-  const totals: Totals = { input: Math.max(0, last.input - base.input), output: Math.max(0, last.output - base.output), cacheRead: Math.max(0, last.cacheRead - base.cacheRead), cacheWrite: 0, requests };
+  const totals: Totals = { input: Math.max(0, last.input - base.input), output: Math.max(0, last.output - base.output), cacheRead: Math.max(0, last.cacheRead - base.cacheRead), cacheWrite: 0, cacheWrite1h: 0, requests };
   return { provider: PRICING_PROVIDER.codex, model: model ?? "unknown", totals };
 }
 
@@ -267,7 +278,7 @@ function cursorStopEvents(buffer: Buffer, before: Before): Map<string, Found> {
     found.set(id, {
       provider: inferred.provider,
       model: inferred.model,
-      totals: { input, output, cacheRead, cacheWrite, requests: 1 },
+      totals: { input, output, cacheRead, cacheWrite, cacheWrite1h: 0, requests: 1 },
       firstPartyCursor: inferred.firstPartyCursor,
     });
   }
@@ -329,7 +340,7 @@ function geminiChatEvents(file: string, buffer: Buffer, before: Before, tmpRoot:
     found.set(id, {
       provider: PRICING_PROVIDER.gemini,
       model: rawModel,
-      totals: { input, output, cacheRead, cacheWrite: 0, requests: 1 },
+      totals: { input, output, cacheRead, cacheWrite: 0, cacheWrite1h: 0, requests: 1 },
     });
   }
   return found;
@@ -415,7 +426,7 @@ function agyTranscriptEvents(file: string, buffer: Buffer, before: Before, brain
     found.set(id, {
       provider: agyProvider(rawModel),
       model: rawModel,
-      totals: { input, output, cacheRead, cacheWrite: 0, requests: 1 },
+      totals: { input, output, cacheRead, cacheWrite: 0, cacheWrite1h: 0, requests: 1 },
     });
   }
   return found;
@@ -461,16 +472,20 @@ export function readAgentLog(reader: "claude" | "codex", file: string, from: { o
   }
   const merged = new Map<string, AgentCall>();
   for (const item of found) {
-    const { input, output, cacheRead, cacheWrite, requests } = item.totals;
+    const { input, output, cacheRead, cacheWrite, cacheWrite1h, requests } = item.totals;
     if (input + output + cacheRead + cacheWrite === 0) continue;
     const name = `${item.provider}/${item.model}`;
     const sum = merged.get(name);
+    const write1h = (sum?.usage.cacheWrite1h ?? 0) + cacheWrite1h;
     merged.set(name, {
       provider: item.provider,
       model: item.model,
-      usage: sum
-        ? { input: sum.usage.input! + input, output: sum.usage.output! + output, cacheRead: sum.usage.cacheRead! + cacheRead, cacheWrite: sum.usage.cacheWrite! + cacheWrite, requests: sum.usage.requests + requests }
-        : { input, output, cacheRead, cacheWrite, requests },
+      usage: {
+        ...(sum
+          ? { input: sum.usage.input! + input, output: sum.usage.output! + output, cacheRead: sum.usage.cacheRead! + cacheRead, cacheWrite: sum.usage.cacheWrite! + cacheWrite, requests: sum.usage.requests + requests }
+          : { input, output, cacheRead, cacheWrite, requests }),
+        ...(write1h > 0 ? { cacheWrite1h: write1h } : {}),
+      },
     });
   }
   return { calls: [...merged.values()].map((call) => ({ ...call, usage: { ...call.usage, requests: Math.max(1, call.usage.requests) } })), end };
@@ -557,15 +572,20 @@ export function createAgentMeter(agent: string, options: AgentMeterOptions): Age
             output: Math.max(0, found.totals.output - before.output),
             cacheRead: Math.max(0, found.totals.cacheRead - before.cacheRead),
             cacheWrite: Math.max(0, found.totals.cacheWrite - before.cacheWrite),
+            cacheWrite1h: Math.max(0, found.totals.cacheWrite1h - before.cacheWrite1h),
             requests: Math.max(0, found.totals.requests - before.requests),
           };
           reported.set(key, found.totals);
           if (delta.input + delta.output + delta.cacheRead + delta.cacheWrite === 0) continue;
           const name = `${found.provider}/${found.model}${found.firstPartyCursor ? ":1p" : ""}`;
           const sum = merged.get(name);
-          const usage: TokenUsage = sum
-            ? { input: sum.usage.input! + delta.input, output: sum.usage.output! + delta.output, cacheRead: sum.usage.cacheRead! + delta.cacheRead, cacheWrite: sum.usage.cacheWrite! + delta.cacheWrite, requests: sum.usage.requests + delta.requests }
-            : { input: delta.input, output: delta.output, cacheRead: delta.cacheRead, cacheWrite: delta.cacheWrite, requests: delta.requests };
+          const write1h = (sum?.usage.cacheWrite1h ?? 0) + delta.cacheWrite1h;
+          const usage: TokenUsage = {
+            ...(sum
+              ? { input: sum.usage.input! + delta.input, output: sum.usage.output! + delta.output, cacheRead: sum.usage.cacheRead! + delta.cacheRead, cacheWrite: sum.usage.cacheWrite! + delta.cacheWrite, requests: sum.usage.requests + delta.requests }
+              : { input: delta.input, output: delta.output, cacheRead: delta.cacheRead, cacheWrite: delta.cacheWrite, requests: delta.requests }),
+            ...(write1h > 0 ? { cacheWrite1h: write1h } : {}),
+          };
           merged.set(name, { provider: found.provider, model: found.model, usage, ...(found.firstPartyCursor ? { firstPartyCursor: true } : {}) });
         }
         return [...merged.values()].map((call) => ({ ...call, usage: { ...call.usage, requests: Math.max(1, call.usage.requests) } }));

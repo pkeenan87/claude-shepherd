@@ -18,6 +18,7 @@ import { redact } from "../redact.js";
 import { formatIdle, formatTokens } from "../orchestrator/format.js";
 import { Workflow } from "../orchestrator/service.js";
 import { dailyRecordsOf, pruneOldSessions, readJson, registerRepo, registeredRepos, sessionFile, shepherdHome, writeJson } from "../shepherd-home.js";
+import { tierModelId } from "../pricing-defaults.js";
 import { TaskStore, atomicWrite } from "../storage/store.js";
 import { guardHits, type GuardHit } from "./bash-guard.js";
 import type { HerdrClient } from "../herdr/client.js";
@@ -645,8 +646,9 @@ function idleCheck(session: Session, sessionId: string | undefined, transcriptPa
   const idleSince = new Date(ended).toISOString();
   if (readJson<{ idleSince?: string }>(warnedFile)?.idleSince === idleSince) return undefined;
   writeJson(warnedFile, { idleSince, at: at.toISOString() });
-  const row = note.model ? priceFor(config.pricing, "anthropic", note.model, at) : undefined;
-  const rate = row ? (row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd) : undefined;
+  // Claude Code writes the 1-hour cache.
+  const row = note.model ? priceFor(config.pricing, "anthropic", tierModelId("anthropic", note.model, { promptTokens: note.contextTokens }), at) : undefined;
+  const rate = row ? (row.cacheWrite1hPerMillionUsd ?? row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd) : undefined;
   const cost = rate === undefined ? "" : ` (≈$${((note.contextTokens * rate) / 1_000_000).toFixed(2)} at ${note.model} rates)`;
   if (action === "block") {
     return {

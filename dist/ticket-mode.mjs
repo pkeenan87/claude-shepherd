@@ -7375,15 +7375,21 @@ import path from "node:path";
 // src/pricing-defaults.ts
 var DEFAULT_PRICING = [
   // Anthropic (Claude 5.6 / 5.5 / Fable 5.2 + 2026 prior-gen fallbacks)
-  { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125 },
-  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
-  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
-  { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
-  { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
-  { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10 },
-  { provider: "anthropic", model: "claude-opus-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5, outputPerMillionUsd: 25, cacheReadPerMillionUsd: 0.5, cacheWritePerMillionUsd: 6.25 },
-  { provider: "anthropic", model: "claude-sonnet-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75 },
-  { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25 },
+  { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125, cacheWrite1hPerMillionUsd: 0.2 },
+  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5, cacheWrite1hPerMillionUsd: 4 },
+  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5, cacheWrite1hPerMillionUsd: 8 },
+  { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5, cacheWrite1hPerMillionUsd: 4 },
+  { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5, cacheWrite1hPerMillionUsd: 8 },
+  { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-opus-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5, outputPerMillionUsd: 25, cacheReadPerMillionUsd: 0.5, cacheWritePerMillionUsd: 6.25, cacheWrite1hPerMillionUsd: 10 },
+  { provider: "anthropic", model: "claude-sonnet-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75, cacheWrite1hPerMillionUsd: 6 },
+  { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25, cacheWrite1hPerMillionUsd: 2 },
+  // Per-request tiers: the transcript parsers tag the model id (`tierModelId`), so each tier is a row of its own.
+  // Haiku 5.5 with a prompt over 100k tokens, and fast mode.
+  { provider: "anthropic", model: "claude-haiku-5-5[long]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.5, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.05, cacheWritePerMillionUsd: 0.625, cacheWrite1hPerMillionUsd: 1 },
+  { provider: "anthropic", model: "claude-opus-5-6[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-opus-5-5[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-fable-5-2[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 16, outputPerMillionUsd: 80, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 20, cacheWrite1hPerMillionUsd: 32 },
   // OpenAI / Codex (GPT-6 family + GPT-5.4 / Codex)
   { provider: "openai", model: "gpt-6.3-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10 },
   { provider: "openai", model: "gpt-6.2-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4 },
@@ -7445,8 +7451,11 @@ var ALIASES = {
   helium: "gemini-helium",
   "gemini-4-helium": "gemini-helium"
 };
+var TIER_TAG = /\[(?:long|fast)\]$/;
 function canonicalModelId(provider, model) {
   let clean = model.trim().toLowerCase();
+  const tag = TIER_TAG.exec(clean)?.[0];
+  if (tag) return `${canonicalModelId(provider, clean.slice(0, -tag.length))}${tag}`;
   clean = clean.replace(/\[optimize_for=[^\]]*\]/g, "").trim();
   clean = clean.replace(/\s+/g, "-");
   if (clean.startsWith("cursor-") && clean !== "cursor-small") clean = clean.slice("cursor-".length);
@@ -7722,7 +7731,7 @@ function normalizePricing(value, where) {
         invalid(where, `${field}.${key2}`, "must be a finite number >= 0");
       }
     }
-    for (const key2 of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd"]) {
+    for (const key2 of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd", "cacheWrite1hPerMillionUsd"]) {
       if (item[key2] !== void 0 && (typeof item[key2] !== "number" || !Number.isFinite(item[key2]) || item[key2] < 0)) {
         invalid(where, `${field}.${key2}`, "must be a finite number >= 0");
       }

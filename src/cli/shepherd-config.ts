@@ -38,7 +38,7 @@ export const LOCAL_PRESETS = [
   { name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" },
 ] as const;
 
-const SET_KEYS = ["models.low", "models.medium", "models.high", "models.review", "local.baseUrl", "budgets.taskUsd", "budgets.dailyUsd", "budgets.idleAction", "review.reviewers"] as const;
+const SET_KEYS = ["models.low", "models.medium", "models.high", "models.review", "advisor.model", "local.baseUrl", "budgets.taskUsd", "budgets.dailyUsd", "budgets.idleAction", "review.reviewers"] as const;
 const PHASE_LABELS: Record<string, string> = { PLANNING: "plan", AWAITING_PLAN_APPROVAL: "plan", IMPLEMENTING: "build", REVIEWING: "review" };
 const RECENT_CLOSED = 8;
 
@@ -121,6 +121,7 @@ function effective(cwd: string): Effective {
     config.budgets = { ...config.budgets };
     // What the user file says, as far as it goes, so the person sees (and can fix) the value that was refused.
     if (isRecord(user?.models)) for (const key of MODEL_KEYS) if (typeof user.models[key] === "string") config.models[key] = user.models[key];
+    if (isRecord(user?.advisor) && typeof user.advisor.model === "string") config.advisor = { ...config.advisor, model: user.advisor.model };
     if (isRecord(user?.budgets)) for (const key of ["taskUsd", "dailyUsd"] as const) if (typeof user.budgets[key] === "number") config.budgets[key] = user.budgets[key];
     if (isRecord(user?.agents)) config.agents = user.agents as WorkflowConfig["agents"];
     if (isRecord(user?.local) && typeof user.local.baseUrl === "string") {
@@ -157,6 +158,20 @@ function modelRow(key: (typeof MODEL_KEYS)[number], eff: Effective): Json {
   const userModels = isRecord(eff.user?.models) ? eff.user.models : undefined;
   const projectModels = isRecord(eff.project?.models) ? eff.project.models : undefined;
   const source = projectModels ? (key in projectModels ? "project" : "default") : userModels && key in userModels ? "user" : "default";
+  return describeModel(value, source, config);
+}
+
+/** `advisor.model` as a models row: unset, it shows `models.review`, which is what advises then. */
+function advisorRow(eff: Effective): Json {
+  const { config } = eff;
+  const userAdvisor = isRecord(eff.user?.advisor) ? eff.user.advisor : undefined;
+  const projectAdvisor = isRecord(eff.project?.advisor) ? eff.project.advisor : undefined;
+  const source = projectAdvisor ? ("model" in projectAdvisor ? "project" : "default") : userAdvisor && "model" in userAdvisor ? "user" : "default";
+  const set = config.advisor.model !== undefined;
+  return { ...describeModel(config.advisor.model ?? config.models.review, source, config), set, shadowedByProject: !!projectAdvisor };
+}
+
+function describeModel(value: string, source: string, config: WorkflowConfig): Json {
   const row: Json = { value, source, kind: "pi" };
   let problem = ticketModelProblem(value, config);
   try {
@@ -378,6 +393,7 @@ export function show(cwd: string): Json {
     cwd,
     models: Object.fromEntries(MODEL_KEYS.map((key) => [key, modelRow(key, eff)])),
     modelsShadowedByProject: isRecord(eff.project?.models),
+    advisor: advisorRow(eff),
     reviewReviewers: (config.review.reviewers ?? []).map((spec) => normalizeReviewerSpec(spec)),
     local: {
       configured: !!config.local,
@@ -547,7 +563,7 @@ export function setKey(cwd: string, key: string, value: string, expect?: string)
       }
       parsed = items.length > 0 ? items : undefined;
     }
-  } else if (key.startsWith("models.")) {
+  } else if (key.startsWith("models.") || key === "advisor.model") {
     if (text !== "") {
       const problem = ticketModelProblem(text, effective(cwd).config);
       if (problem) return refuse(`${key}: ${problem}`);

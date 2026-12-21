@@ -29,6 +29,8 @@ import {
 } from "herdr";
 import {
   THINKING_LEVELS,
+  addReviewer,
+  agentModelItems,
   agentPick,
   buildTarget,
   clickedWriteTarget,
@@ -38,14 +40,20 @@ import {
   fmtUsd,
   formatCtxPill,
   loadResultStale,
+  modelConfigKey,
+  modelDataRow,
   modelValue,
   numberText,
   parseResult,
+  piModelItems,
   positive,
   ratio,
   remoteCliOutcome,
   remoteCliMissing,
   resolveTarget,
+  reviewerEntries,
+  reviewerModelItems,
+  reviewerSources,
   setArgv,
   shepherdActionArgv,
   splitThinking,
@@ -60,6 +68,7 @@ const REFRESH_MS = 8000;
 const AGENT_POLL_MS = 2000;
 const REMOTE_CLI_TTL_MS = 60000;
 const MODEL_KEYS = ["low", "medium", "high", "review"];
+const MODEL_ROWS = [...MODEL_KEYS, "advisor"];
 const KINDS = [["agent", "Agent"], ["local", "Local (Pi)"], ["pi", "Pi"]];
 const IDLE_ACTIONS = [
   { value: "warn", label: "warn (non-blocking)" },
@@ -97,6 +106,7 @@ export default class ShepherdConfig extends View {
     this.busyCounts = new Map();    // note key -> active count (supports duplicate queued writes)
     this.pendingWrites = 0;         // only active mutations block refresh(), never catalog/detect probes
     this.draft = {};                // model key -> { kind }
+    this.reviewerSource = "";       // reviewer picker: "agent:<name>", "pi" or "local"
     this.detected = null;
     this.detectedFor = null;
     this.detectTargetKey = null;
@@ -128,7 +138,7 @@ export default class ShepherdConfig extends View {
     const allocSelect = (id) => {
       this.focusHandles[id] = { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new() };
     };
-    for (const k of MODEL_KEYS) {
+    for (const k of MODEL_ROWS) {
       this.field(`pi:${k}`, "provider/id");
       this.field(`am:${k}`, "model (blank = agent default)");
       allocSelect(`agent:${k}`);
@@ -138,7 +148,11 @@ export default class ShepherdConfig extends View {
       allocSelect(`local:${k}`);
     }
     allocSelect("idleAction");
-    allocSelect("addReviewer");
+    allocSelect("revSource");
+    allocSelect("revModel");
+    // Reviewer free text adds on Enter or the Add button only, never on blur.
+    this.field("revAgentModel", "or type a model id", false, (cx) => this.addTypedReviewer(cx));
+    this.field("revPi", "or type provider/id", false, (cx) => this.addTypedReviewer(cx));
     this.field("base", "http://127.0.0.1:8080/v1");
     this.field("ctx", "context window", true);
     this.field("taskUsd", "20", true);
@@ -161,7 +175,7 @@ export default class ShepherdConfig extends View {
     this.watches.clear();
   }
 
-  field(name, placeholder, numeric) {
+  field(name, placeholder, numeric, onSubmit) {
     const state = InputState.new({ placeholder });
     if (numeric) {
       state.set_step(1);
@@ -169,8 +183,8 @@ export default class ShepherdConfig extends View {
     }
     const slot = (this.inputs[name] = { state, synced: "", focused: false });
     state.on("focus", () => { slot.focused = true; });
-    state.on("blur", (_e, cx) => { slot.focused = false; this.commit(name, cx); });
-    state.on("submit", (_e, cx) => this.commit(name, cx));
+    state.on("blur", (_e, cx) => { slot.focused = false; if (!onSubmit) this.commit(name, cx); });
+    state.on("submit", (_e, cx) => (onSubmit ? onSubmit(cx) : this.commit(name, cx)));
   }
 
   text(name) {
@@ -187,8 +201,9 @@ export default class ShepherdConfig extends View {
   syncInputs() {
     const d = this.data;
     if (!d) return;
-    for (const k of MODEL_KEYS) {
-      const row = d.models[k];
+    for (const k of MODEL_ROWS) {
+      const row = modelDataRow(d, k);
+      if (!row) continue;
       this.follow(`pi:${k}`, row.kind === "pi" ? row.value : "");
       this.follow(`am:${k}`, row.kind === "agent" ? (row.agentModel ?? "") : "");
     }
@@ -234,6 +249,7 @@ export default class ShepherdConfig extends View {
   resetTargetState(machineChanged) {
     this.notes = {};
     this.draft = {};
+    this.clearReviewerPick();
     this.detected = null;
     this.detectedFor = null;
     this.detectTargetKey = null;
@@ -244,6 +260,15 @@ export default class ShepherdConfig extends View {
       this.busy.delete("catalog");
       this.agentMeta = new Map();
       this.agentMetaMachine = undefined;
+    }
+  }
+
+  clearReviewerPick() {
+    this.reviewerSource = "";
+    for (const name of ["revAgentModel", "revPi"]) {
+      const slot = this.inputs[name];
+      slot.state.set_value("");
+      slot.synced = "";
     }
   }
 
@@ -756,16 +781,18 @@ export default class ShepherdConfig extends View {
     const [kind, key] = name.split(":");
     if (kind === "pi") this.saveModel(key, "pi", {}, cx);
     else if (kind === "am") {
-      const row = d.models[key];
-      if (row.kind === "agent" && this.text(name) !== (row.agentModel ?? "")) {
+      const row = modelDataRow(d, key);
+      if (row?.kind === "agent" && this.text(name) !== (row.agentModel ?? "")) {
         this.saveModel(key, "agent", { agent: row.agent }, cx);
       }
     } else if (name === "base") this.saveBase(cx);
     else if (name === "taskUsd" || name === "dailyUsd") this.saveBudget(name, cx);
   }
 
-  saveModel(key, kind, pick, cx) {
-    const row = this.data.models[key];
+  // `explicit` marks a dropdown pick: it pins an unset advisor even to the review model it already shows.
+  saveModel(key, kind, pick, cx, explicit = false) {
+    const row = modelDataRow(this.data, key);
+    if (!row) return;
     const parts = { piText: this.text(`pi:${key}`), agentModel: this.text(`am:${key}`), ...pick };
     const r = modelValue(kind, parts);
     if (r.error) {
@@ -773,12 +800,12 @@ export default class ShepherdConfig extends View {
       this.note(`m:${key}`, "err", r.error, cx);
       return;
     }
-    if (r.value === row.value) {
+    if (r.value === row.value && !(explicit && row.set === false)) {
       delete this.notes[`m:${key}`];
       cx.notify();
       return;
     }
-    this.mutate(`m:${key}`, (root, sha) => setArgv(root, `models.${key}`, r.value, sha), cx, () => {
+    this.mutate(`m:${key}`, (root, sha) => setArgv(root, modelConfigKey(key), r.value, sha), cx, () => {
       delete this.draft[key];
     });
   }
@@ -786,6 +813,31 @@ export default class ShepherdConfig extends View {
   saveReviewers(nextList, cx) {
     const payload = nextList.length > 0 ? JSON.stringify(nextList) : "";
     this.mutate("reviewers", (root, sha) => setArgv(root, "review.reviewers", payload, sha), cx);
+  }
+
+  addReviewerModel(model, cx) {
+    if (this.busy.has("reviewers")) return;
+    const r = addReviewer(this.data?.reviewReviewers, model);
+    if (r.error) {
+      this.note("reviewers", "warn", r.error, cx);
+      return;
+    }
+    const payload = JSON.stringify(r.next);
+    this.mutate("reviewers", (root, sha) => setArgv(root, "review.reviewers", payload, sha), cx, () => this.clearReviewerPick());
+  }
+
+  addTypedReviewer(cx) {
+    const source = this.reviewerSource;
+    const agent = source.startsWith("agent:") ? source.slice("agent:".length) : null;
+    if (!agent && source !== "pi") return;
+    const text = this.text(agent ? "revAgentModel" : "revPi").trim();
+    if (!text) return;
+    const r = modelValue(agent ? "agent" : "pi", { agent, agentModel: text, piText: text });
+    if (r.error) {
+      this.note("reviewers", "err", r.error, cx);
+      return;
+    }
+    this.addReviewerModel(r.value, cx);
   }
 
   saveIdleAction(action, cx) {
@@ -1034,6 +1086,19 @@ export default class ShepherdConfig extends View {
     return meta.tint
       ? svg(meta.icon).size(12).text_color(t.muted)
       : image(meta.icon).size(12);
+  }
+
+  agentItem(name, t) {
+    const meta = this.agentMeta.get(name);
+    const installed = meta ? meta.installed : undefined;
+    const b = this.data.agentsBilling?.[name] ?? "api";
+    return {
+      value: name,
+      label: meta?.name ? `${name} (${meta.name})` : name,
+      icon: this.agentIcon(name, t),
+      badge: installed === false ? "missing" : b === "subscription" ? "sub" : installed ? "ready" : undefined,
+      badgeColor: installed === false ? t.blocked : b === "subscription" ? t.accent : t.done,
+    };
   }
 
   openDropdown(id, items, currentValue, cx) {
@@ -1483,21 +1548,15 @@ export default class ShepherdConfig extends View {
 
   modelRow(key, t) {
     const d = this.data;
-    const row = d.models[key];
+    const row = modelDataRow(d, key);
     const kind = this.draft[key]?.kind ?? row.kind;
     const busy = this.busy.has(`m:${key}`);
     const unsaved = kind !== row.kind;
     let editor;
 
     if (kind === "pi") {
-      const piModels = this.catalog?.piModels ?? [];
       const split = splitThinking(row.kind === "pi" ? row.value : this.text(`pi:${key}`));
-      const piOptions = piModels.map((m) => ({
-        value: m.value,
-        label: m.value,
-        sub: m.pricing ? `$${m.pricing.input}/M in · $${m.pricing.output}/M out` : undefined,
-        badge: m.group,
-      }));
+      const piOptions = piModelItems(this.catalog?.piModels);
       const thinkOptions = THINKING_LEVELS.map((lvl) => ({ value: lvl, label: lvl === "default" ? "thinking: default" : `thinking: ${lvl}` }));
       editor = v_flex()
         .gap(4)
@@ -1509,7 +1568,7 @@ export default class ShepherdConfig extends View {
                 const full = withThinking(val, split.thinking);
                 this.inputs[`pi:${key}`].state.set_value(full);
                 this.inputs[`pi:${key}`].synced = full;
-                this.saveModel(key, "pi", { piText: full }, cx);
+                this.saveModel(key, "pi", { piText: full }, cx, true);
               },
             }),
           ),
@@ -1531,7 +1590,7 @@ export default class ShepherdConfig extends View {
                       if (!full) return;
                       this.inputs[`pi:${key}`].state.set_value(full);
                       this.inputs[`pi:${key}`].synced = full;
-                      this.saveModel(key, "pi", { piText: full }, cx);
+                      this.saveModel(key, "pi", { piText: full }, cx, true);
                     },
                   }),
                 ),
@@ -1548,7 +1607,7 @@ export default class ShepherdConfig extends View {
               .child(
                 this.selectDropdown(`local:${key}`, row.kind === "local" && row.id ? row.id : "Pick local model…", localItems, row.kind === "local" ? row.id : "", t, {
                   disabled: busy,
-                  onSelect: (id, cx) => this.saveModel(key, "local", { localId: id }, cx),
+                  onSelect: (id, cx) => this.saveModel(key, "local", { localId: id }, cx, true),
                 }),
               )
               .child(div().text_size(10).text_color(t.dim).child("Runs via Pi worker against your local server."));
@@ -1556,29 +1615,9 @@ export default class ShepherdConfig extends View {
       const selectedAgent = row.kind === "agent" ? row.agent : "";
       const supportsModelFlag = !selectedAgent || (d.agentsWithModelFlag ?? []).includes(selectedAgent);
       const billing = selectedAgent ? (d.agentsBilling?.[selectedAgent] ?? "api") : null;
-      const agentItems = d.agents.map((name) => {
-        const meta = this.agentMeta.get(name);
-        const installed = meta ? meta.installed : undefined;
-        const b = d.agentsBilling?.[name] ?? "api";
-        return {
-          value: name,
-          label: meta?.name ? `${name} (${meta.name})` : name,
-          icon: this.agentIcon(name, t),
-          badge: installed === false ? "missing" : b === "subscription" ? "sub" : installed ? "ready" : undefined,
-          badgeColor: installed === false ? t.blocked : b === "subscription" ? t.accent : t.done,
-        };
-      });
+      const agentItems = d.agents.map((name) => this.agentItem(name, t));
       const catEntry = selectedAgent ? this.catalog?.agents?.[selectedAgent] : undefined;
-      const modelOptions = [
-        { value: "", label: "(agent default)", sub: "let the CLI choose its default model" },
-        ...(catEntry?.models ?? []).map((m) => ({
-          value: m.id,
-          label: m.label || m.id,
-          sub: [m.id, m.pricing ? `$${m.pricing.input}/$${m.pricing.output}` : m.note].filter(Boolean).join(" · "),
-          badge: m.source === "live" ? "live" : undefined,
-          badgeColor: t.done,
-        })),
-      ];
+      const modelOptions = agentModelItems(catEntry?.models).map((item) => ({ ...item, badgeColor: t.done }));
 
       editor = v_flex()
         .gap(4)
@@ -1599,7 +1638,7 @@ export default class ShepherdConfig extends View {
                         slot.state.set_value("");
                         slot.synced = "";
                       }
-                      this.saveModel(key, "agent", pick, cx);
+                      this.saveModel(key, "agent", pick, cx, true);
                     },
                   }),
                 ),
@@ -1638,7 +1677,7 @@ export default class ShepherdConfig extends View {
                               slot.state.set_value(modelId);
                               slot.synced = modelId;
                             }
-                            this.saveModel(key, "agent", { agent: selectedAgent, agentModel: modelId }, cx);
+                            this.saveModel(key, "agent", { agent: selectedAgent, agentModel: modelId }, cx, true);
                           },
                         },
                       ),
@@ -1667,7 +1706,7 @@ export default class ShepherdConfig extends View {
         h_flex()
           .gap(6)
           .items_center()
-          .child(div().w(50).font_semibold().text_size(12).child(key))
+          .child(div().w(52).font_semibold().text_size(12).child(key))
           .child(
             h_flex()
               .gap(3)
@@ -1700,23 +1739,6 @@ export default class ShepherdConfig extends View {
     const d = this.data;
     const current = d.reviewReviewers ?? [];
     const busy = this.busy.has("reviewers");
-    const codexModels = this.catalog?.agents?.codex?.models ?? [];
-    const codexOptions = codexModels.length
-      ? codexModels.map((m) => ({ value: m.value, label: `Codex · ${m.label}`, ...(m.note ? { sub: m.note } : {}) }))
-      : [
-          { value: "agent:codex/gpt-6.3-astra", label: "Codex · GPT-6.3 Astra", sub: "correctness & edge cases" },
-          { value: "agent:codex/gpt-6.2-astra", label: "Codex · GPT-6.2 Astra", sub: "correctness & edge cases" },
-        ];
-    const addOptions = [
-      ...codexOptions,
-      { value: "agent:agy/gemini-4-neon-high", label: "AGY · Gemini 4 Neon (High)", sub: "reasoning & correctness" },
-      { value: "agent:agy/gemini-helium-high", label: "AGY · Gemini Helium (High)", sub: "fast & economical" },
-      { value: "agent:claude/fable", label: "Claude · Fable", sub: "high-end advisor" },
-      { value: "agent:claude/opus", label: "Claude · Opus", sub: "deep reasoning" },
-      { value: "openai/gpt-6.3-astra", label: "Pi · openai/gpt-6.3-astra" },
-      { value: "google/gemini-4-neon", label: "Pi · google/gemini-4-neon" },
-      { value: "google/gemini-4-argon", label: "Pi · google/gemini-4-argon" },
-    ];
     return v_flex()
       .gap(5)
       .pt(6)
@@ -1738,8 +1760,15 @@ export default class ShepherdConfig extends View {
             ),
           ),
       )
-      .when(current.length === 0, (el) =>
-        el.child(div().text_size(11).text_color(t.dim).child("Single reviewer (uses models.review). Add reviewers below for parallel consensus.")),
+      .child(
+        div()
+          .text_size(11)
+          .text_color(t.dim)
+          .child(
+            current.length === 0
+              ? "/review uses the review model above. Add reviewers to run several in parallel. A preset replaces the list."
+              : "/review runs only these, not the review model above. The per-ticket review of /build is not changed. A preset replaces the list.",
+          ),
       )
       .children(
         current.map((rev, idx) =>
@@ -1763,23 +1792,107 @@ export default class ShepherdConfig extends View {
                 selected: false,
                 disabled: busy,
                 onClick: (_e, cx) => {
-                  const next = current.filter((_, i) => i !== idx).map((r) => (r.name || r.focus ? r : r.model));
+                  const next = reviewerEntries(current.filter((_, i) => i !== idx));
                   this.saveReviewers(next, cx);
                 },
               }),
             ),
         ),
       )
+      .child(this.reviewerPicker(t, busy))
+      .child(this.noteLine("reviewers", t));
+  }
+
+  reviewerPicker(t, busy) {
+    const d = this.data;
+    const source = this.reviewerSource;
+    const agent = source.startsWith("agent:") ? source.slice("agent:".length) : null;
+    const sources = reviewerSources(d.agents, d.local.models).map((item) =>
+      item.agent ? { ...this.agentItem(item.agent, t), value: item.value } : item,
+    );
+    const models = reviewerModelItems(source, { agentsWithModelFlag: d.agentsWithModelFlag, catalog: this.catalog, localModels: d.local.models }).map((item) =>
+      agent ? { ...item, badgeColor: t.done } : item,
+    );
+    const typed = agent ? ((d.agentsWithModelFlag ?? []).includes(agent) ? "revAgentModel" : null) : source === "pi" ? "revPi" : null;
+    return v_flex()
+      .gap(4)
       .child(
-        this.selectDropdown("addReviewer", "+ Add reviewer…", addOptions, "", t, {
+        this.selectDropdown("revSource", sources.find((item) => item.value === source)?.label ?? "+ Add reviewer: pick an agent…", sources, source, t, {
           disabled: busy,
-          onSelect: (model, cx) => {
-            const next = [...current.map((r) => (r.name || r.focus ? r : r.model)), model];
-            this.saveReviewers(next, cx);
+          onSelect: (value, cx) => {
+            this.clearReviewerPick();
+            this.reviewerSource = value;
+            delete this.notes.reviewers;
+            cx.notify();
           },
         }),
       )
-      .child(this.noteLine("reviewers", t));
+      .when(!!source, (el) =>
+        el.child(
+          h_flex()
+            .gap(4)
+            .items_center()
+            .child(
+              div()
+                .flex_1()
+                .child(
+                  this.selectDropdown("revModel", "Pick a model to add…", models, null, t, {
+                    disabled: busy,
+                    onSelect: (model, cx) => this.addReviewerModel(model, cx),
+                  }),
+                ),
+            )
+            .when(!!agent, (row) =>
+              row.child(
+                this.button("rev-ref", this.busy.has("catalog") ? "…" : "↻", t, {
+                  selected: false,
+                  disabled: this.busy.has("catalog"),
+                  onClick: (_e, cx) => this.loadCatalog(cx, true),
+                }),
+              ),
+            ),
+        ),
+      )
+      .when(!!typed, (el) =>
+        el.child(
+          h_flex()
+            .gap(4)
+            .items_center()
+            .child(div().flex_1().child(this.input(typed, t, busy)))
+            .child(this.button("rev-add", "Add", t, { selected: false, disabled: busy, onClick: (_e, cx) => this.addTypedReviewer(cx) })),
+        ),
+      );
+  }
+
+  advisorBlock(t) {
+    const d = this.data;
+    const row = d.advisor;
+    if (!row) return div();
+    const busy = this.busy.has("m:advisor");
+    return v_flex()
+      .gap(4)
+      .pt(6)
+      .border_t(1)
+      .border_color(t.border)
+      .child(this.modelRow("advisor", t))
+      .when(!row.set, (el) => el.child(div().text_size(11).text_color(t.dim).child("Not set: second opinions follow the review model.")))
+      .when(row.shadowedByProject, (el) =>
+        el.child(div().text_size(11).text_color(t.working).child("This project's config sets advisor: it replaces the whole section, so changes here are saved to your user file but do not apply in this project.")),
+      )
+      .when(row.set && !row.shadowedByProject, (el) =>
+        el.child(
+          h_flex().child(
+            this.button("advisor-reset", "Follow review model", t, {
+              selected: false,
+              disabled: busy,
+              onClick: (_e, cx) => {
+                delete this.draft.advisor;
+                this.mutate("m:advisor", (root, sha) => setArgv(root, "advisor.model", "", sha), cx);
+              },
+            }),
+          ),
+        ),
+      );
   }
 
   modelsBody(t) {
@@ -1790,7 +1903,8 @@ export default class ShepherdConfig extends View {
         el.child(div().text_size(11).text_color(t.working).child("This project's config sets models: it replaces the whole section, so changes here show but do not apply in this project.")),
       )
       .children(MODEL_KEYS.map((k) => this.modelRow(k, t)))
-      .child(this.reviewersBlock(t));
+      .child(this.reviewersBlock(t))
+      .child(this.advisorBlock(t));
   }
 
   // ---- local server

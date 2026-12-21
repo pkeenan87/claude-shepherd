@@ -112,7 +112,7 @@ It sets `statusLine` in `~/.claude/settings.json` to a small launcher in `~/.cla
 
 ## Herdr panel
 
-The optional Herdr panel lists agents waiting for input first. Click **Answer** to open the agent. Plans and costs appear above the collapsed model settings. The panel edits `~/.claude/shepherd.yaml` for you (models per difficulty, with Cursor's models offered as buttons; the local server; budgets), lists the project's plans and shows today's and the plan's cost by model. A bar at the top always names the plan the repo is on, its state and what it has spent against `budgets.taskUsd`. Install it from the plugin, with nothing to build:
+The optional Herdr panel lists agents waiting for input first. Click **Answer** to open the agent. Plans and costs appear above the collapsed model settings. The panel edits `~/.claude/shepherd.yaml` for you (models per difficulty, with a model picker per agent; the `/review` reviewer list; the advisor's model; the local server; budgets), lists the project's plans and shows today's and the plan's cost by model. A bar at the top always names the plan the repo is on, its state and what it has spent against `budgets.taskUsd`. Install it from the plugin, with nothing to build:
 
 ```bash
 ! shepherd herdr-install                     # inside Claude Code: the plugin's bin/ is on its Bash PATH

@@ -1,4 +1,5 @@
 import type { TokenUsage } from "./domain.js";
+import { tierModelId } from "./pricing-defaults.js";
 
 /**
  * The ledger entry of one finished assistant message (the session's own turn or a /build ticket child's), or
@@ -9,7 +10,7 @@ const finiteNonNeg = (value: unknown): number | null => (typeof value === "numbe
 
 export function usageOfMessage(message: { role: string; usage?: unknown; stopReason?: unknown; provider?: unknown; model?: unknown }): { provider: string; model: string; usage: TokenUsage } | undefined {
   if (message.role !== "assistant" || !message.usage || typeof message.usage !== "object") return undefined;
-  const raw = message.usage as { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; cost?: { total?: unknown } };
+  const raw = message.usage as { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; cacheWrite1h?: unknown; cost?: { total?: unknown } };
   const stop = message.stopReason;
   if ((stop === "error" || stop === "aborted") && !raw.input && !raw.output && !raw.cacheRead && !raw.cacheWrite) return undefined;
   const usage: TokenUsage = {
@@ -19,8 +20,12 @@ export function usageOfMessage(message: { role: string; usage?: unknown; stopRea
     cacheWrite: finiteNonNeg(raw.cacheWrite),
     requests: 1,
   };
+  const write1h = finiteNonNeg(raw.cacheWrite1h);
+  if (write1h) usage.cacheWrite1h = write1h;
   // Pi's own price for the call: stored beside ours, and the estimate when no pricing row prices it.
   const listed = raw.cost?.total;
   if (typeof listed === "number" && Number.isFinite(listed) && listed >= 0) usage.listPriceUsd = listed;
-  return { provider: String(message.provider ?? ""), model: String(message.model ?? ""), usage };
+  const provider = String(message.provider ?? "");
+  const promptTokens = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+  return { provider, model: tierModelId(provider, String(message.model ?? ""), { promptTokens }), usage };
 }

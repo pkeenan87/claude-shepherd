@@ -17,6 +17,8 @@ export interface PricingRow {
   outputPerMillionUsd: number;
   cacheReadPerMillionUsd?: number;
   cacheWritePerMillionUsd?: number;
+  /** Rate of 1-hour cache writes (Anthropic); without it they are billed at the 5-minute write rate. */
+  cacheWrite1hPerMillionUsd?: number;
 }
 
 export interface CheckConfig {
@@ -260,7 +262,7 @@ function normalizePricing(value: unknown, where: string): PricingRow[] {
         invalid(where, `${field}.${key}`, "must be a finite number >= 0");
       }
     }
-    for (const key of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd"] as const) {
+    for (const key of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd", "cacheWrite1hPerMillionUsd"] as const) {
       if (item[key] !== undefined && (typeof item[key] !== "number" || !Number.isFinite(item[key]) || item[key] < 0)) {
         invalid(where, `${field}.${key}`, "must be a finite number >= 0");
       }
@@ -741,7 +743,7 @@ export function fromMicroUsd(micro: number): number {
 
 export function estimateUsd(
   row: PricingRow | undefined,
-  usage: { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null },
+  usage: { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null; /** The part of `cacheWrite` written to the 1-hour cache. */ cacheWrite1h?: number },
 ): number | null {
   if (!row) return null;
   if (usage.input === null || usage.output === null) return null;
@@ -751,11 +753,14 @@ export function estimateUsd(
   // A row without cache rates bills cache tokens at the input rate, never free.
   // Prices become integer micro-USD per million tokens, so tokens * price is an exact integer
   // sum and dividing by one million yields micro-USD for the call.
+  const write1h = Math.min(usage.cacheWrite1h ?? 0, usage.cacheWrite ?? 0);
+  const writeRate = row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd;
   const scaled =
     usage.input * toMicroUsd(row.inputPerMillionUsd) +
     usage.output * toMicroUsd(row.outputPerMillionUsd) +
     (usage.cacheRead ?? 0) * toMicroUsd(row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) +
-    (usage.cacheWrite ?? 0) * toMicroUsd(row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd);
+    ((usage.cacheWrite ?? 0) - write1h) * toMicroUsd(writeRate) +
+    write1h * toMicroUsd(row.cacheWrite1hPerMillionUsd ?? writeRate);
   return fromMicroUsd(Math.round(scaled / MICRO));
 }
 

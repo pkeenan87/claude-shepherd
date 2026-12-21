@@ -2,6 +2,7 @@ import { agentTable } from "../agents.js";
 import { fromMicroUsd, toMicroUsd } from "../config.js";
 import type { CommandResult, CostRecord, Phase, TokenUsage } from "../domain.js";
 import { budgetStatusFor, buildCostRecord, makeDayKey, recordsForDay, summarize, type SpendSummary } from "../cost/ledger.js";
+import { tierModelId } from "../pricing-defaults.js";
 import type { AgentLedgerEntry } from "../runner/agent-usage.js";
 import { active, fail, type WorkflowContext } from "./context.js";
 
@@ -121,7 +122,7 @@ interface PiEntry {
   provider?: unknown;
   model?: unknown;
   fromHook?: unknown;
-  usage?: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; cost?: { total?: unknown } };
+  usage?: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; cacheWrite1h?: unknown; cost?: { total?: unknown } };
 }
 
 /**
@@ -180,9 +181,12 @@ export function recordPiUsage(
     }
     seen.add(id);
     const provider = typeof entry.provider === "string" ? entry.provider : input.model?.provider ?? "pi";
-    const model = typeof entry.model === "string" ? entry.model : input.model?.id ?? "unknown";
+    const named = typeof entry.model === "string" ? entry.model : input.model?.id ?? "unknown";
     const listed = count(entry.usage.cost?.total);
     const usage: TokenUsage = { input: count(entry.usage.input), output: count(entry.usage.output), cacheRead: count(entry.usage.cacheRead), cacheWrite: count(entry.usage.cacheWrite), requests: 1, ...(listed !== null ? { listPriceUsd: listed } : {}) };
+    const write1h = count(entry.usage.cacheWrite1h);
+    if (write1h) usage.cacheWrite1h = write1h;
+    const model = tierModelId(provider, named, { promptTokens: (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0) });
     out.push(
       record(
         ctx,
