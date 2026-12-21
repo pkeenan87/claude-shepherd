@@ -100,6 +100,8 @@ export interface ClientOptions {
   now?: () => number;
   /** Seconds a single `hc wait` may block (hc's default is 180). */
   waitSliceSeconds?: number;
+  /** Where shepherd runs, to find its own Codex session (`ownTerminal`). Default: `process.cwd()`. */
+  cwd?: string;
 }
 
 const LABEL_KEY = /^[A-Za-z0-9_.-]+$/;
@@ -172,9 +174,38 @@ export function createHerdrClient(options: ClientOptions = {}): HerdrClient {
   /** Seconds for one hc call that blocks: at most the wait slice, at least 1. */
   const sliceFor = (remainingMs: number) => Math.max(1, Math.min(slice, Math.ceil(remainingMs / 1000)));
 
+  /**
+   * The terminal shepherd was started from. That is `HC_TERMINAL_ID`, except under Codex: when its TUI uses a shared
+   * app-server, commands run in the SERVER's environment, so the variable names whichever terminal started the server, or is
+   * missing, and sub-agents would hang under the wrong terminal. Seen live 2026-12-21 (codex 0.177.1) with `codex --remote`;
+   * the background daemon is the same server, not tried live. The variable is overruled only when it cannot be this session:
+   * missing, a terminal with no Codex status, or a Codex that is neither working nor in this folder. Then the one working
+   * Codex terminal of this folder is used; with none or several, the variable stands.
+   */
+  let own: Promise<string | undefined> | undefined;
+  function ownTerminal(): Promise<string | undefined> {
+    return (own ??= findOwnTerminal());
+  }
+  async function findOwnTerminal(): Promise<string | undefined> {
+    const named = env.HC_TERMINAL_ID?.trim() || undefined;
+    if (!env.CODEX_THREAD_ID) return named;
+    try {
+      const listed = await call(["ls", "--json"], "ls --json");
+      const here = options.cwd ?? process.cwd();
+      const inside = (dir: unknown) => typeof dir === "string" && (here === dir || here.startsWith(`${dir.replace(/\/$/, "")}/`));
+      const rows = asRecord(listed)?.terminals;
+      const sessions = (Array.isArray(rows) ? rows : []).map(asRecord).filter((t) => t?.agent === "codex" && typeof t.status === "string");
+      if (sessions.some((t) => t!.address === named && (t!.status === "working" || inside(t!.cwd)))) return named;
+      const mine = sessions.filter((t) => t!.status === "working" && inside(t!.cwd) && typeof t!.address === "string");
+      return mine.length === 1 ? (mine[0]!.address as string) : named;
+    } catch {
+      return named;
+    }
+  }
+
   return {
     async self() {
-      const terminal = env.HC_TERMINAL_ID?.trim();
+      const terminal = await ownTerminal();
       if (!terminal) return { problem: "HC_TERMINAL_ID is not set; shepherd is not running inside a herdr terminal" };
       try {
         const info = asRecord(await call(["get", terminal, "--json"], `get ${terminal} --json`));
@@ -195,6 +226,9 @@ export function createHerdrClient(options: ClientOptions = {}): HerdrClient {
       }
       // No notes about the child go into the parent's chat (--no-notify).
       const args = ["run", "--bg", "--json", "--no-notify"];
+      // hc takes the parent from HC_TERMINAL_ID; name it only when that variable is wrong (see ownTerminal).
+      const parent = await ownTerminal();
+      if (parent && parent !== env.HC_TERMINAL_ID?.trim()) args.push("--parent", parent);
       if (opts.name) args.push("--name", opts.name);
       if (opts.cwd) args.push("--cwd", opts.cwd);
       for (const [k, v] of Object.entries(opts.labels ?? {})) {

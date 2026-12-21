@@ -30,7 +30,7 @@ import {
 import {
   THINKING_LEVELS,
   agentPick,
-  claudeBuildTarget,
+  buildTarget,
   clickedWriteTarget,
   ctxText,
   filterShepherdTerminals,
@@ -67,9 +67,9 @@ const IDLE_ACTIONS = [
   { value: "off", label: "off (silent)" },
 ];
 const REVIEWER_PRESETS = [
-  { label: "Astra + Argon", models: ["agent:codex/gpt-6-astra", "agent:agy/gemini-4-argon-high"] },
-  { label: "Astra + Neon", models: ["agent:codex/gpt-6-astra", "agent:agy/gemini-4-neon-high"] },
-  { label: "Fable + Astra", models: ["agent:claude/fable", "agent:codex/gpt-6-astra"] },
+  { label: "Astra + Neon", models: ["agent:codex/gpt-6.3-astra", "agent:agy/gemini-4-neon-high"] },
+  { label: "Astra + Helium", models: ["agent:codex/gpt-6.3-astra", "agent:agy/gemini-helium-high"] },
+  { label: "Fable + Astra", models: ["agent:claude/fable", "agent:codex/gpt-6.3-astra"] },
 ];
 const SECTIONS = [
   ["plans", "Plans"],
@@ -918,11 +918,11 @@ export default class ShepherdConfig extends View {
     this.mutate("cockpit", (root) => ["build-pause", "--cwd", root, ...(id ? ["--id", id] : [])], cx);
   }
 
-  // Build is /shepherd:build typed into the space's Claude Code session, so ticket sub-agents hang under that terminal
+  // Build is typed into the space's main agent session (Claude Code, Codex, ...), so ticket sub-agents hang under that terminal
   // and their permission prompts can be answered there. Never a paneless `hc run`.
   startBuild(cx) {
     if (!this.root) return;
-    const target = claudeBuildTarget({ agents: agents(), focused: focused(), machine: this.machine });
+    const target = buildTarget({ agents: agents(), workers: filterShepherdTerminals(terminals()).map((w) => w.address), focused: focused(), machine: this.machine });
     if (target.error) {
       notify({ title: "Shepherd build not started", body: target.error, level: "warning" });
       return;
@@ -1704,16 +1704,16 @@ export default class ShepherdConfig extends View {
     const codexOptions = codexModels.length
       ? codexModels.map((m) => ({ value: m.value, label: `Codex · ${m.label}`, ...(m.note ? { sub: m.note } : {}) }))
       : [
-          { value: "agent:codex/gpt-6-astra", label: "Codex · GPT-6 Astra", sub: "correctness & edge cases" },
+          { value: "agent:codex/gpt-6.3-astra", label: "Codex · GPT-6.3 Astra", sub: "correctness & edge cases" },
           { value: "agent:codex/gpt-6.2-astra", label: "Codex · GPT-6.2 Astra", sub: "correctness & edge cases" },
         ];
     const addOptions = [
       ...codexOptions,
       { value: "agent:agy/gemini-4-neon-high", label: "AGY · Gemini 4 Neon (High)", sub: "reasoning & correctness" },
-      { value: "agent:agy/gemini-4-argon-high", label: "AGY · Gemini 4 Argon (High)", sub: "architecture & security" },
+      { value: "agent:agy/gemini-helium-high", label: "AGY · Gemini Helium (High)", sub: "fast & economical" },
       { value: "agent:claude/fable", label: "Claude · Fable", sub: "high-end advisor" },
       { value: "agent:claude/opus", label: "Claude · Opus", sub: "deep reasoning" },
-      { value: "openai/gpt-6.2-astra", label: "Pi · openai/gpt-6.2-astra" },
+      { value: "openai/gpt-6.3-astra", label: "Pi · openai/gpt-6.3-astra" },
       { value: "google/gemini-4-neon", label: "Pi · google/gemini-4-neon" },
       { value: "google/gemini-4-argon", label: "Pi · google/gemini-4-argon" },
     ];

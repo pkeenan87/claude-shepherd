@@ -77,7 +77,9 @@ function ticketsGuide(config: WorkflowConfig): string {
   return rephrase(`Next: write the tickets as JSON to a file and run \`shepherd plan tickets <file>\`. Every problem is listed; fix them all and resend.\n${rules}${limits.length ? `\n\n${LOCAL_SIZE_RULES(limits)}` : ""}\n\nTickets JSON:\n${TICKETS_SCHEMA}`);
 }
 
-const NEXT_APPROVAL = "Next: `shepherd plan show`, tell the user where the plan file is and show the ticket table, then ask whether to approve.";
+/** Said before approval when `advisor.plan` is on, in text, so every harness that drives the CLI gets it. */
+const NEXT_ADVICE = "Next: run `shepherd advise --plan` once for a second opinion on this draft (several minutes; in the background when supported). Fix what holds up with `shepherd plan revise`, and tell the user what the adviser said. If it fails, or this draft is already a revision made after advice, go on without it.\n";
+const NEXT_APPROVAL = "Then: `shepherd plan show`, tell the user where the plan file is and show the ticket table, then ask whether to approve.";
 
 /** Where the plan is written for the user to read: `_plans/<task>.md` at the repo root. */
 export const PLANS_DIR = "_plans";
@@ -237,7 +239,7 @@ export async function planCommand({ workflow, config, args, stdin, cwd }: PlanIn
         if (check.errors.length) return fail("TICKETS_INVALID", `Tickets rejected (${check.errors.length} problem${check.errors.length === 1 ? "" : "s"}). Fix all of them and run \`shepherd plan tickets\` again:\n${check.errors.map((e) => `- ${cliText(e)}`).join("\n")}`);
         const { plan, files, table } = await workflow.commitTickets(check.tickets);
         const planFile = await writePlanFile(workflow);
-        return done(`${check.tickets.length} tickets written (${files.length} files). Plan v${plan.version} is a draft.\n${planLine(planFile)}\n\n${table}\n\n${NEXT_APPROVAL}`, { version: plan.version, tickets: check.tickets.length, files, ...(planFile ? { planFile } : {}) });
+        return done(`${check.tickets.length} tickets written (${files.length} files). Plan v${plan.version} is a draft.\n${planLine(planFile)}\n\n${table}\n\n${config.advisor.plan ? `${NEXT_ADVICE}${NEXT_APPROVAL}` : NEXT_APPROVAL.replace("Then:", "Next:")}`, { version: plan.version, tickets: check.tickets.length, files, ...(planFile ? { planFile } : {}) });
       }
       case "show": {
         const shown = await workflow.showPlan();

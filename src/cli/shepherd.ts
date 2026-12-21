@@ -24,6 +24,7 @@ import type { HerdrClient } from "../herdr/client.js";
 import type { CheckRunner } from "../review/review.js";
 import type { TabTimings } from "../runner/tab.js";
 import type { WorkflowOptions } from "../orchestrator/types.js";
+import { adviseCommand, ADVISE_USAGE } from "./advise.js";
 import { buildCommand, BUILD_USAGE, type OpenSession } from "./build.js";
 import { cleanupCommand, cleanupRemoteReason, CLEANUP_USAGE } from "./cleanup.js";
 import { fixCommand, FIX_USAGE, reviewCommand, REVIEW_USAGE } from "./review.js";
@@ -45,6 +46,7 @@ const USAGE = `Usage:
   shepherd build [--once] [--json] | pause   (runs the approved plan's tickets as herdr sub-agents; --once builds one ticket)
   shepherd review [--with <model>]... [--json]   (checks, static scan and the model pass(es) in herdr sub-agents; writes the numbered report)
   shepherd fix <--tab|--list> [--json]   (fix the latest review's findings in a herdr sub-agent, or print them for this chat)
+  shepherd advise [--plan] [--with <model>] [--json] [<question> | -]   (a second opinion from advisor.model in a herdr sub-agent; - reads the brief from stdin)
   shepherd plan <start|spec|tickets|show|revise|approve> ...   (shepherd plan --help)
   shepherd plans [<name> | close <name> | --all]
   shepherd task <list|use <name>|close [<name>]>
@@ -586,7 +588,7 @@ async function runHook(kind: string, input: HookInput, session: Session): Promis
     const spendHit = hits.find((hit) => hit === "shepherd run" || hit === "hc run");
     if (spendHit) {
       const budget = budgetOf(session, task);
-      if (budget.status === "hard") return deny(`Budget exhausted: ${budget.text}. Not starting more agent work (${spendHit === "hc run" ? "hc run" : "shepherd build/review/fix"}). Raise budgets in ~/.claude/shepherd.yaml or wait until tomorrow.`);
+      if (budget.status === "hard") return deny(`Budget exhausted: ${budget.text}. Not starting more agent work (${spendHit === "hc run" ? "hc run" : "shepherd build/review/fix/advise"}). Raise budgets in ~/.claude/shepherd.yaml or wait until tomorrow.`);
     }
     // Approval and remote-mutating actions are always the user's: Claude Code asks them, whatever a skill's allowed-tools say.
     if (hits.includes("plan approve")) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: await approvalReason(workflow, config) } };
@@ -825,12 +827,12 @@ function opener(cwd: string, options: CliOptions): OpenSession {
   };
 }
 
-async function buildFamily(command: "build" | "review" | "fix", rest: string[], io: CliIo, options: CliOptions): Promise<number> {
+async function buildFamily(command: "build" | "review" | "fix" | "advise", rest: string[], io: CliIo, options: CliOptions): Promise<number> {
   if (rest.includes("--help") || rest.includes("-h")) {
-    io.out(`${command === "build" ? BUILD_USAGE : command === "review" ? REVIEW_USAGE : FIX_USAGE}\n`);
+    io.out(`${command === "build" ? BUILD_USAGE : command === "review" ? REVIEW_USAGE : command === "fix" ? FIX_USAGE : ADVISE_USAGE}\n`);
     return 0;
   }
-  const run = command === "build" ? buildCommand : command === "review" ? reviewCommand : fixCommand;
+  const run = command === "build" ? buildCommand : command === "review" ? reviewCommand : command === "fix" ? fixCommand : adviseCommand;
   return run(rest, io, options, opener(options.cwd ?? process.cwd(), options));
 }
 
@@ -868,7 +870,7 @@ export async function main(argv: string[], io: CliIo = defaultIo, options: CliOp
       return { workflow: opened.session.workflow };
     });
   }
-  if (command === "build" || command === "review" || command === "fix") return buildFamily(command, rest, io, options);
+  if (command === "build" || command === "review" || command === "fix" || command === "advise") return buildFamily(command, rest, io, options);
   if (command === "herdr-install") {
     if (rest.includes("--help") || rest.includes("-h")) {
       io.out(`${HERDR_INSTALL_USAGE}\n`);

@@ -265,24 +265,27 @@ export function shepherdActionArgv({ root, machine = null, entry = null, action,
   ];
 }
 
-// The panel's Build runs exactly as /shepherd:build: it is typed into the Claude Code session of the focused space,
-// so the ticket sub-agents hang under that Claude Code terminal, where their permission prompts can be answered.
-// The session is a claude-code agent (herdr's agents()) on the target machine in the focused space: the focused one,
-// else one in the focused tab, else the most recently changed. A session blocked on its own prompt is not typed
-// into. No session: { error }.
-export function claudeBuildTarget({ agents = [], focused = null, machine = null }) {
+// The panel's Build is typed into the main agent session of the focused space, so ticket sub-agents hang under that
+// terminal exactly as when the person types it. Any harness counts (Claude Code, Codex, agy, ...): the focused session,
+// else one in the focused tab, else one in the space (Claude Code first, then the most recent). `workers` are shepherd's own sub-agents, which show up
+// as agents too when they have a pane, and must never be told to build.
+export function buildTarget({ agents = [], workers = [], focused = null, machine = null }) {
   const space = focused?.space;
-  if (!space) return { error: "No focused herdr space: focus the space whose Claude Code session should build." };
+  if (!space) return { error: "No focused herdr space: focus the space whose agent session should build." };
   const mine = (Array.isArray(agents) ? agents : []).filter(
-    (a) => a?.app === "claude-code" && a.space === space && typeof a.address === "string" && machineOfAddress(a.address) === machine,
+    (a) => a?.app && a.space === space && typeof a.address === "string" && machineOfAddress(a.address) === machine && !workers.includes(a.address),
   );
-  if (mine.length === 0) return { error: "No Claude Code session in this space: start `claude` in a terminal here, then click Build again." };
-  const pick =
-    mine.find((a) => a.focused) ??
-    mine.filter((a) => a.tab === focused.tab).sort((x, y) => (y.seq ?? 0) - (x.seq ?? 0))[0] ??
-    [...mine].sort((x, y) => (y.seq ?? 0) - (x.seq ?? 0))[0];
-  if (pick.status === "blocked") return { error: "The Claude Code session here is waiting on a prompt: answer it, then click Build again." };
-  return { terminal: pick.address, pane: pick.pane ?? null, argv: ["send", pick.address, "--", "/shepherd:build"] };
+  if (mine.length === 0) return { error: "No agent session in this space: start one (claude, codex, ...) in a terminal here, then click Build again." };
+  const claude = (a) => Number(a.app === "claude-code");
+  const recent = (list) => [...list].sort((x, y) => claude(y) - claude(x) || (y.seq ?? 0) - (x.seq ?? 0))[0];
+  const pick = mine.find((a) => a.focused) ?? recent(mine.filter((a) => a.tab === focused.tab)) ?? recent(mine);
+  if (pick.status === "blocked") return { error: "The agent session here is waiting on a prompt: answer it, then click Build again." };
+  return { terminal: pick.address, pane: pick.pane ?? null, argv: ["send", pick.address, "--", buildPrompt(pick.app)] };
+}
+
+// Claude Code has the plugin's slash command. Every other harness gets a sentence, because each invokes skills its own way.
+export function buildPrompt(app) {
+  return app === "claude-code" ? "/shepherd:build" : "Use the shepherd-build skill to build the approved shepherd plan.";
 }
 
 // A write is captured at click time (not re-read when the CLI is exec'd): the machine/root/entry a click ran

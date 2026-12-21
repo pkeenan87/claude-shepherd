@@ -6,8 +6,10 @@
 import type { PricingRow } from "./config.js";
 
 export const DEFAULT_PRICING: readonly PricingRow[] = [
-  // Anthropic (Claude 5.5 / Fable 5.2 + 2026 prior-gen fallbacks)
+  // Anthropic (Claude 5.6 / 5.5 / Fable 5.2 + 2026 prior-gen fallbacks)
   { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125 },
+  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 10.0, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
+  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4.0, outputPerMillionUsd: 20.0, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5.0 },
   { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 10.0, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
   { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4.0, outputPerMillionUsd: 20.0, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5.0 },
   { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8.0, outputPerMillionUsd: 40.0, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10.0 },
@@ -16,6 +18,7 @@ export const DEFAULT_PRICING: readonly PricingRow[] = [
   { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.0, outputPerMillionUsd: 5.0, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25 },
 
   // OpenAI / Codex (GPT-6 family + GPT-5.4 / Codex)
+  { provider: "openai", model: "gpt-6.3-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8.0, outputPerMillionUsd: 40.0, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10.0 },
   { provider: "openai", model: "gpt-6.2-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8.0, outputPerMillionUsd: 40.0, cacheReadPerMillionUsd: 0.4 },
   { provider: "openai", model: "gpt-6-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 10.0, outputPerMillionUsd: 50.0, cacheReadPerMillionUsd: 1.0 },
   { provider: "openai", model: "gpt-6.2-sol", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 10.0, cacheReadPerMillionUsd: 0.1 },
@@ -23,11 +26,15 @@ export const DEFAULT_PRICING: readonly PricingRow[] = [
   { provider: "openai", model: "gpt-6-sol", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 10.0, cacheReadPerMillionUsd: 0.1 },
   { provider: "openai", model: "gpt-6.1-terra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.0, outputPerMillionUsd: 5.0, cacheReadPerMillionUsd: 0.05 },
   { provider: "openai", model: "gpt-6-luna", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01 },
+  { provider: "openai", model: "gpt-5.6-sol", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5.0, outputPerMillionUsd: 30.0, cacheReadPerMillionUsd: 0.5 },
+  { provider: "openai", model: "gpt-5.6-terra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 12.0, cacheReadPerMillionUsd: 0.2 },
+  { provider: "openai", model: "gpt-5.6-luna", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.2, outputPerMillionUsd: 1.2, cacheReadPerMillionUsd: 0.02 },
   { provider: "openai", model: "gpt-5.4", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.5, outputPerMillionUsd: 15.0, cacheReadPerMillionUsd: 0.25 },
   { provider: "openai", model: "gpt-5.3-codex", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.75, outputPerMillionUsd: 14.0, cacheReadPerMillionUsd: 0.175 },
 
   // Google / Gemini / Antigravity (Gemini 4 element lineup + Dec 1, 2026 Argon/Carbon standard rate rollover)
   { provider: "google", model: "gemini-4-neon", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3.0, outputPerMillionUsd: 15.0, cacheReadPerMillionUsd: 0.15 },
+  { provider: "google", model: "gemini-helium", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.5, outputPerMillionUsd: 7.5, cacheReadPerMillionUsd: 0.075 },
   { provider: "google", model: "gemini-4-hydrogen", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.5, outputPerMillionUsd: 7.5, cacheReadPerMillionUsd: 0.075 },
   { provider: "google", model: "gemini-4-argon", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 10.0, cacheReadPerMillionUsd: 0.1 },
   { provider: "google", model: "gemini-4-argon", effectiveFrom: "2026-12-01", inputPerMillionUsd: 4.0, outputPerMillionUsd: 20.0, cacheReadPerMillionUsd: 0.2 },
@@ -39,6 +46,7 @@ export const DEFAULT_PRICING: readonly PricingRow[] = [
   // xAI / Grok 4 family
   { provider: "xai", model: "grok-4.7", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 6.0, cacheReadPerMillionUsd: 0.5 },
   { provider: "xai", model: "grok-4.6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 6.0, cacheReadPerMillionUsd: 0.5 },
+  { provider: "xai", model: "grok-4.5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.0, outputPerMillionUsd: 6.0, cacheReadPerMillionUsd: 0.3 },
   { provider: "xai", model: "grok-4.3", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.25, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.2 },
   { provider: "xai", model: "grok-4.20", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.25, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.2 },
   { provider: "xai", model: "grok-code-fast", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.0, outputPerMillionUsd: 2.0, cacheReadPerMillionUsd: 0.2 },
@@ -51,7 +59,7 @@ export const DEFAULT_PRICING: readonly PricingRow[] = [
 ];
 
 const ALIASES: Readonly<Record<string, string>> = {
-  // Anthropic CLI aliases
+  // Anthropic CLI aliases, as Claude Code 2.1.346 resolves them (opus and sonnet are still 5.5; 5.6 is chosen by its full id)
   opus: "claude-opus-5-5",
   best: "claude-opus-5-5",
   sonnet: "claude-sonnet-5-5",
@@ -61,7 +69,7 @@ const ALIASES: Readonly<Record<string, string>> = {
   "claude-fable": "claude-fable-5-2",
   "claude-fable-5": "claude-fable-5-2",
   // OpenAI / Codex shorthand
-  astra: "gpt-6.2-astra",
+  astra: "gpt-6.3-astra",
   sol: "gpt-6.2-sol",
   luna: "gpt-6-luna",
   terra: "gpt-6.1-terra",
@@ -70,6 +78,9 @@ const ALIASES: Readonly<Record<string, string>> = {
   carbon: "gemini-4-carbon",
   neon: "gemini-4-neon",
   hydrogen: "gemini-4-hydrogen",
+  // Google's id for Helium has no "4", unlike its siblings.
+  helium: "gemini-helium",
+  "gemini-4-helium": "gemini-helium",
 };
 
 /**

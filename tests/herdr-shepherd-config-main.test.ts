@@ -329,14 +329,14 @@ describe("panel main.js wiring", () => {
     expect(herdr.exec).toHaveBeenCalledWith("hc", ["send", "t7", "--", "/shepherd:build"], { timeout: 15000 });
     expect(herdr.run).toHaveBeenCalledWith("pane.focus", { pane: "p7" });
 
-    // No Claude Code session in the space: nothing is sent, the person is told.
+    // No agent session in the space: nothing is sent, the person is told.
     herdr.exec.mockClear();
     herdr.notify.mockClear();
     herdr.agents.mockReturnValue([]);
     panel.startBuild(cx);
     expect(spawned).toHaveLength(1);
     expect(herdr.exec).not.toHaveBeenCalled();
-    expect(herdr.notify.mock.calls.at(-1)[0].body).toMatch(/No Claude Code session/);
+    expect(herdr.notify.mock.calls.at(-1)[0].body).toMatch(/No agent session/);
     herdr.focused.mockReturnValue(null);
   });
 

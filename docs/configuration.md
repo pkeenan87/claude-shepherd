@@ -115,6 +115,15 @@ Budgets count every priced call: your Claude Code session, Pi-worker models (inc
 | `reviewers` | unset | Optional list of reviewers for multi-model `/shepherd:review` (strings or `{ model, name?, focus? }`). Distinct providers run in parallel; cross-model findings are fuzzy-deduped with consensus badges. |
 | `highRiskReviewers` | unset | Optional reviewer list used to escalate per-ticket reviews on `high`-difficulty or security-sensitive tickets. |
 
+## advisor
+
+Second opinions: `shepherd advise` and `/shepherd:advise`. The adviser runs in a herdr sub-agent, reads the repository and answers in markdown. It never gates anything, and it does not see the chat that asked: it knows the brief, the draft plan and the code.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `model` | `models.review` | Which model advises, in any form `models` takes. One from another provider than your chat gives the most independent view. |
+| `plan` | `true` | `shepherd plan tickets` tells the planning agent to get a second opinion on the draft before you approve it. `false` leaves that out; `shepherd advise --plan` still works. |
+
 ## checks and setup
 
 Lists of `{ name, command, args? }`. Each entry is one command run without a shell (`&&`, pipes, redirects, quotes, `$VARS` and globs do not work; use two entries). Destructive commands (`rm -rf`, force push, `reset --hard`, piping a download into a shell) are refused.
@@ -133,7 +142,7 @@ checks:
 
 ## pricing
 
-User file only. Official 2026 API list prices for Anthropic (Claude 5.5 Haiku/Sonnet/Opus, Claude Fable 5.2, Claude 4.6/4.5), OpenAI/Codex (GPT-6.2/6 Astra, GPT-6.2/6.1/6 Sol, GPT-6.1 Terra, GPT-6 Luna, GPT-5.4, GPT-5.3 Codex), Google/Gemini/AGY (Gemini 4 Neon/Hydrogen/Argon/Carbon including Dec 1, 2026 rollover, Gemini 2.5 Pro/Flash), xAI/Grok (Grok 4.7/4.6/4.3/4.20/Code Fast/Build 0.1), and Cursor included models (Composer 2/1, cursor-small) are built in by default. Rows you add here always override the defaults for matching models (regardless of effective date). A model with no row has an unknown cost, which budgets count as spend (never as $0); `local/` models are a known $0.
+User file only. Official 2026 API list prices for Anthropic (Claude 5.6 Sonnet/Opus, Claude 5.5 Haiku/Sonnet/Opus, Claude Fable 5.2, Claude 4.6/4.5), OpenAI/Codex (GPT-6.3/6.2/6 Astra, GPT-6.2/6.1/6 Sol, GPT-6.1 Terra, GPT-6 Luna, GPT-5.6 Sol/Terra/Luna, GPT-5.4, GPT-5.3 Codex), Google/Gemini/AGY (Gemini Helium, Gemini 4 Neon/Hydrogen/Argon/Carbon including Dec 1, 2026 rollover, Gemini 2.5 Pro/Flash), xAI/Grok (Grok 4.7/4.6/4.5/4.3/4.20/Code Fast/Build 0.1), and Cursor included models (Composer 2/1, cursor-small) are built in by default. Rows you add here always override the defaults for matching models (regardless of effective date). A model with no row has an unknown cost, which budgets count as spend (never as $0); `local/` models are a known $0. Rows hold one rate per model: the higher long-context rates (GPT-6.x above 272K input tokens, Grok from 200K) and fast modes are not modeled.
 
 | Field | Meaning |
 |---|---|

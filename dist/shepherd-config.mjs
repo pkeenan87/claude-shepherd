@@ -7470,8 +7470,10 @@ import path from "node:path";
 
 // src/pricing-defaults.ts
 var DEFAULT_PRICING = [
-  // Anthropic (Claude 5.5 / Fable 5.2 + 2026 prior-gen fallbacks)
+  // Anthropic (Claude 5.6 / 5.5 / Fable 5.2 + 2026 prior-gen fallbacks)
   { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125 },
+  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
+  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
   { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
   { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
   { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10 },
@@ -7479,6 +7481,7 @@ var DEFAULT_PRICING = [
   { provider: "anthropic", model: "claude-sonnet-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75 },
   { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25 },
   // OpenAI / Codex (GPT-6 family + GPT-5.4 / Codex)
+  { provider: "openai", model: "gpt-6.3-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10 },
   { provider: "openai", model: "gpt-6.2-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4 },
   { provider: "openai", model: "gpt-6-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 10, outputPerMillionUsd: 50, cacheReadPerMillionUsd: 1 },
   { provider: "openai", model: "gpt-6.2-sol", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1 },
@@ -7486,10 +7489,14 @@ var DEFAULT_PRICING = [
   { provider: "openai", model: "gpt-6-sol", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1 },
   { provider: "openai", model: "gpt-6.1-terra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.05 },
   { provider: "openai", model: "gpt-6-luna", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01 },
+  { provider: "openai", model: "gpt-5.6-sol", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5, outputPerMillionUsd: 30, cacheReadPerMillionUsd: 0.5 },
+  { provider: "openai", model: "gpt-5.6-terra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 12, cacheReadPerMillionUsd: 0.2 },
+  { provider: "openai", model: "gpt-5.6-luna", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.2, outputPerMillionUsd: 1.2, cacheReadPerMillionUsd: 0.02 },
   { provider: "openai", model: "gpt-5.4", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2.5, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.25 },
   { provider: "openai", model: "gpt-5.3-codex", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.75, outputPerMillionUsd: 14, cacheReadPerMillionUsd: 0.175 },
   // Google / Gemini / Antigravity (Gemini 4 element lineup + Dec 1, 2026 Argon/Carbon standard rate rollover)
   { provider: "google", model: "gemini-4-neon", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.15 },
+  { provider: "google", model: "gemini-helium", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.5, outputPerMillionUsd: 7.5, cacheReadPerMillionUsd: 0.075 },
   { provider: "google", model: "gemini-4-hydrogen", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.5, outputPerMillionUsd: 7.5, cacheReadPerMillionUsd: 0.075 },
   { provider: "google", model: "gemini-4-argon", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1 },
   { provider: "google", model: "gemini-4-argon", effectiveFrom: "2026-12-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2 },
@@ -7500,6 +7507,7 @@ var DEFAULT_PRICING = [
   // xAI / Grok 4 family
   { provider: "xai", model: "grok-4.7", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 6, cacheReadPerMillionUsd: 0.5 },
   { provider: "xai", model: "grok-4.6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 6, cacheReadPerMillionUsd: 0.5 },
+  { provider: "xai", model: "grok-4.5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 6, cacheReadPerMillionUsd: 0.3 },
   { provider: "xai", model: "grok-4.3", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.25, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.2 },
   { provider: "xai", model: "grok-4.20", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1.25, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.2 },
   { provider: "xai", model: "grok-code-fast", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 2, cacheReadPerMillionUsd: 0.2 },
@@ -7510,7 +7518,7 @@ var DEFAULT_PRICING = [
   { provider: "cursor", model: "cursor-small", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0, outputPerMillionUsd: 0, cacheReadPerMillionUsd: 0 }
 ];
 var ALIASES = {
-  // Anthropic CLI aliases
+  // Anthropic CLI aliases, as Claude Code 2.1.346 resolves them (opus and sonnet are still 5.5; 5.6 is chosen by its full id)
   opus: "claude-opus-5-5",
   best: "claude-opus-5-5",
   sonnet: "claude-sonnet-5-5",
@@ -7520,7 +7528,7 @@ var ALIASES = {
   "claude-fable": "claude-fable-5-2",
   "claude-fable-5": "claude-fable-5-2",
   // OpenAI / Codex shorthand
-  astra: "gpt-6.2-astra",
+  astra: "gpt-6.3-astra",
   sol: "gpt-6.2-sol",
   luna: "gpt-6-luna",
   terra: "gpt-6.1-terra",
@@ -7528,7 +7536,10 @@ var ALIASES = {
   argon: "gemini-4-argon",
   carbon: "gemini-4-carbon",
   neon: "gemini-4-neon",
-  hydrogen: "gemini-4-hydrogen"
+  hydrogen: "gemini-4-hydrogen",
+  // Google's id for Helium has no "4", unlike its siblings.
+  helium: "gemini-helium",
+  "gemini-4-helium": "gemini-helium"
 };
 function canonicalModelId(provider, model) {
   let clean = model.trim().toLowerCase();
@@ -7659,6 +7670,7 @@ var DEFAULTS = {
   checks: [],
   setup: [],
   review: { model: true, tickets: "auto", timeoutMs: 3e5 },
+  advisor: { plan: true },
   pricing: [...DEFAULT_PRICING]
 };
 var KNOWN_KEYS = {
@@ -7668,6 +7680,7 @@ var KNOWN_KEYS = {
   budgets: ["taskUsd", "dailyUsd", "softWarningRatio", "unknownCallUsd", "idleWarnMinutes", "idleWarnTokens", "idleAction", "timeZone"],
   pricing: void 0,
   review: ["model", "tickets", "timeoutMs", "reviewers", "highRiskReviewers"],
+  advisor: ["model", "plan"],
   checks: void 0,
   setup: void 0,
   build: ["visibleTabs"],
@@ -7930,6 +7943,15 @@ function normalizeRaw(input, where, ignored) {
       });
     }
   }
+  const advisor = section(out, "advisor", where);
+  if (advisor) {
+    if (advisor.plan !== void 0 && typeof advisor.plan !== "boolean") invalid(where, "advisor.plan", "must be a boolean");
+    if (advisor.model !== void 0) {
+      if (typeof advisor.model !== "string") invalid(where, "advisor.model", "must be provider/id or agent:<name>");
+      const problem = ticketModelProblem(advisor.model, { agents: void 0 }, { anyAgent: true });
+      if (problem) invalid(where, "advisor.model", `is not valid: ${problem}`);
+    }
+  }
   const local = normalizeLocal(out.local, where);
   if (local) out.local = local;
   const agents = normalizeAgents(out.agents, where);
@@ -7945,6 +7967,10 @@ function validateModels(config, where) {
   for (const key of MODEL_KEYS) {
     const problem = ticketModelProblem(config.models[key], config);
     if (problem) invalid(where, `models.${key}`, `is not valid: ${problem}`);
+  }
+  if (config.advisor.model !== void 0) {
+    const problem = ticketModelProblem(config.advisor.model, config);
+    if (problem) invalid(where, "advisor.model", `is not valid: ${problem}`);
   }
   for (const key of ["reviewers", "highRiskReviewers"]) {
     const list = config.review[key];
@@ -7972,6 +7998,7 @@ function build(norm) {
     checks: Array.isArray(norm.checks) ? norm.checks.map((check) => ({ ...check, args: check.args ?? [] })) : DEFAULTS.checks,
     setup: Array.isArray(norm.setup) ? norm.setup.map((check) => ({ ...check, args: check.args ?? [] })) : DEFAULTS.setup,
     review: { ...DEFAULTS.review, ...obj("review") },
+    advisor: { ...DEFAULTS.advisor, ...obj("advisor") },
     // Built-in 2026 pricing defaults sit underneath user rows; user rows always win on matching (provider, model, effectiveFrom) or later dates.
     pricing: [...DEFAULT_PRICING, ...Array.isArray(norm.pricing) ? norm.pricing : []]
   };
@@ -8126,8 +8153,8 @@ function priceFor(pricing, provider, model, at) {
 }
 function unpricedConfigModels(config, at = /* @__PURE__ */ new Date()) {
   const out = /* @__PURE__ */ new Set();
-  for (const key of MODEL_KEYS) {
-    const model = parseTicketModel(config.models[key], config);
+  for (const value of [...MODEL_KEYS.map((key) => config.models[key]), ...config.advisor.model ? [config.advisor.model] : []]) {
+    const model = parseTicketModel(value, config);
     if (model.kind === "pi") {
       if (model.provider === "local") continue;
       if (!priceFor(config.pricing, model.provider, model.id, at)) out.add(`${model.provider}/${model.id}`);
@@ -8923,12 +8950,15 @@ var CURATED = {
     { id: "fable", label: "Claude Fable (alias)", note: "deep advisor" },
     { id: "opusplan", label: "Claude OpusPlan (alias)", note: "opus plan, sonnet build" },
     { id: "best", label: "Claude Best (alias)" },
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
     { id: "claude-fable-5-2", label: "Claude Fable 5.2" }
   ],
   codex: [
+    { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", note: "most capable" },
     { id: "gpt-6.2-sol", label: "GPT-6.2-Sol" },
     { id: "gpt-6.2-astra", label: "GPT-6.2-Astra" },
     { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
@@ -8941,15 +8971,17 @@ var CURATED = {
   agy: [
     { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", note: "flagship coding & reasoning" },
     { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)", note: "balanced Neon" },
-    { id: "gemini-4-argon-high", label: "Gemini 4 Argon (High)", note: "flagship review & architecture" },
+    { id: "gemini-helium-high", label: "Gemini Helium (High)", note: "fast & economical" },
+    { id: "gemini-helium-medium", label: "Gemini Helium (Medium)" },
     { id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)", note: "fast & economical" },
-    { id: "gemini-4-carbon", label: "Gemini 4 Carbon", note: "high-throughput coding" },
+    { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)", note: "high-throughput coding" },
     { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
     { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" }
   ],
   gemini: [
     { id: "gemini-4-neon", label: "Gemini 4 Neon", note: "flagship coding & reasoning" },
     { id: "gemini-4-argon", label: "Gemini 4 Argon", note: "flagship review" },
+    { id: "gemini-helium", label: "Gemini Helium", note: "fast & economical" },
     { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", note: "fast & economical" },
     { id: "gemini-4-carbon", label: "Gemini 4 Carbon", note: "balanced coding" },
     { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
@@ -8966,9 +8998,12 @@ var CURATED = {
     { id: "auto", label: "Auto (Cursor router)", note: "included router" }
   ],
   opencode: [
+    { id: "anthropic/claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+    { id: "anthropic/claude-opus-5-6", label: "Claude Opus 5.6" },
     { id: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "anthropic/claude-opus-5-5", label: "Claude Opus 5.5" },
     { id: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol" },
+    { id: "openai/gpt-6.3-astra", label: "GPT-6.3 Astra" },
     { id: "openai/gpt-6.2-astra", label: "GPT-6.2 Astra" },
     { id: "google/gemini-4-argon", label: "Gemini 4 Argon" }
   ]

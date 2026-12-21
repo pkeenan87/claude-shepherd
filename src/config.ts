@@ -125,6 +125,8 @@ export interface WorkflowConfig {
     reviewers?: ReviewerSpec[];
     highRiskReviewers?: ReviewerSpec[];
   };
+  /** Second opinions (`shepherd advise`): `model` gives them (unset: `models.review`); `plan` asks for one on every draft plan before approval. */
+  advisor: { model?: string; plan: boolean };
   pricing: PricingRow[];
   /** Notes from loading, for example settings that were ignored. Shown at session start. */
   warnings?: string[];
@@ -152,6 +154,7 @@ const DEFAULTS: WorkflowConfig = {
   checks: [],
   setup: [],
   review: { model: true, tickets: "auto", timeoutMs: 300_000 },
+  advisor: { plan: true },
   pricing: [...DEFAULT_PRICING],
 };
 
@@ -163,6 +166,7 @@ const KNOWN_KEYS: Record<string, readonly string[] | undefined> = {
   budgets: ["taskUsd", "dailyUsd", "softWarningRatio", "unknownCallUsd", "idleWarnMinutes", "idleWarnTokens", "idleAction", "timeZone"],
   pricing: undefined,
   review: ["model", "tickets", "timeoutMs", "reviewers", "highRiskReviewers"],
+  advisor: ["model", "plan"],
   checks: undefined,
   setup: undefined,
   build: ["visibleTabs"],
@@ -457,6 +461,15 @@ function normalizeRaw(input: unknown, where: string, ignored: Set<string>): Reco
       });
     }
   }
+  const advisor = section(out, "advisor", where);
+  if (advisor) {
+    if (advisor.plan !== undefined && typeof advisor.plan !== "boolean") invalid(where, "advisor.plan", "must be a boolean");
+    if (advisor.model !== undefined) {
+      if (typeof advisor.model !== "string") invalid(where, "advisor.model", "must be provider/id or agent:<name>");
+      const problem = ticketModelProblem(advisor.model, { agents: undefined }, { anyAgent: true });
+      if (problem) invalid(where, "advisor.model", `is not valid: ${problem}`);
+    }
+  }
   const local = normalizeLocal(out.local, where);
   if (local) out.local = local;
   const agents = normalizeAgents(out.agents, where);
@@ -476,6 +489,10 @@ function validateModels(config: WorkflowConfig, where: string): void {
   for (const key of MODEL_KEYS) {
     const problem = ticketModelProblem(config.models[key], config);
     if (problem) invalid(where, `models.${key}`, `is not valid: ${problem}`);
+  }
+  if (config.advisor.model !== undefined) {
+    const problem = ticketModelProblem(config.advisor.model, config);
+    if (problem) invalid(where, "advisor.model", `is not valid: ${problem}`);
   }
   for (const key of ["reviewers", "highRiskReviewers"] as const) {
     const list = config.review[key];
@@ -504,6 +521,7 @@ function build(norm: Record<string, unknown>): WorkflowConfig {
     checks: Array.isArray(norm.checks) ? (norm.checks as CheckConfig[]).map((check) => ({ ...check, args: check.args ?? [] })) : DEFAULTS.checks,
     setup: Array.isArray(norm.setup) ? (norm.setup as CheckConfig[]).map((check) => ({ ...check, args: check.args ?? [] })) : DEFAULTS.setup,
     review: { ...DEFAULTS.review, ...obj("review") } as WorkflowConfig["review"],
+    advisor: { ...DEFAULTS.advisor, ...obj("advisor") } as WorkflowConfig["advisor"],
     // Built-in 2026 pricing defaults sit underneath user rows; user rows always win on matching (provider, model, effectiveFrom) or later dates.
     pricing: [...DEFAULT_PRICING, ...(Array.isArray(norm.pricing) ? (norm.pricing as PricingRow[]) : [])],
   };
@@ -744,8 +762,8 @@ export function estimateUsd(
 /** `provider/id` of every model the config uses (Pi models and metered external agents with explicit models) that has no pricing row at all. Local models are $0. */
 export function unpricedConfigModels(config: WorkflowConfig, at: Date = new Date()): string[] {
   const out = new Set<string>();
-  for (const key of MODEL_KEYS) {
-    const model = parseTicketModel(config.models[key], config);
+  for (const value of [...MODEL_KEYS.map((key) => config.models[key]), ...(config.advisor.model ? [config.advisor.model] : [])]) {
+    const model = parseTicketModel(value, config);
     if (model.kind === "pi") {
       if (model.provider === "local") continue;
       if (!priceFor(config.pricing, model.provider, model.id, at)) out.add(`${model.provider}/${model.id}`);

@@ -29,6 +29,7 @@ describe("shepherd install-skills", () => {
     const data = res.data as { skillsDir: string; skills: string[]; bin: string; pathWarning: boolean };
     expect(data.skillsDir).toBe(path.join(home, ".agents", "skills"));
     expect(data.skills).toEqual([
+      "shepherd-advise",
       "shepherd-build",
       "shepherd-cleanup",
       "shepherd-cost",

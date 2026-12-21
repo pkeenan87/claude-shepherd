@@ -28,7 +28,7 @@ function shepherdCommandHits(argv: string[], from: number): GuardHit[] {
   const verbs = rest.filter((word) => !word.startsWith("-"));
   const first = verbs[0] ?? "";
   const second = verbs[1] ?? "";
-  if (["build", "review", "fix"].includes(first)) {
+  if (["build", "review", "fix", "advise"].includes(first)) {
     if (first === "build" && second === "pause") return ["build pause"];
     if (first === "build" && rest.includes("--override-review")) return ["shepherd run", "build override"];
     return ["shepherd run"];
