@@ -68,15 +68,23 @@
 ## Ticket reviews can block commits. Branch model feedback is advisory.
 ## Optional multi-model /review panel (runs distinct providers in parallel with cross-model consensus):
 ##   reviewers:
-##     - { model: "agent:codex/gpt-6.2-astra", name: Astra, focus: "correctness and edge cases" }
-##     - { model: "agent:agy/gemini-4-argon", name: Argon, focus: "architecture and security" }
+##     - { model: "agent:codex/gpt-6.3-astra", name: Astra, focus: "correctness and edge cases" }
+##     - { model: "agent:agy/gemini-4-neon-high", name: Neon, focus: "architecture and security" }
 ## Optional high-risk per-ticket escalation (used on high-difficulty or security-sensitive tickets):
-##   highRiskReviewers: ["agent:codex/gpt-6.2-astra"]
+##   highRiskReviewers: ["agent:codex/gpt-6.3-astra"]
 
 # review:
 #   tickets: auto           # Skip straightforward low tickets with passing checks. true reviews all, false skips all.
 #   model: true             # false: /review runs the checks and the static scan only
 #   timeoutMs: 300000       # one per-ticket review turn (never less than 15 minutes; /review has no limit of its own)
+
+## ---------------------------------------------------------------------------------------------------------------
+## Second opinions (`shepherd advise`, /shepherd:advise): another model checks a decision or the draft plan. A model
+## other than the one you chat with gives the most independent view.
+
+# advisor:
+#   model: agent:codex/gpt-6.3-astra   # unset: models.review
+#   plan: true              # ask for one on every draft plan before you approve it
 
 ## ---------------------------------------------------------------------------------------------------------------
 ## Pricing: USD per million tokens. Official 2026 list prices for Anthropic, OpenAI/Codex, Google/Gemini/AGY, and

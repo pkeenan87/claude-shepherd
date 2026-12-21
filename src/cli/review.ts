@@ -26,7 +26,7 @@ export const REVIEW_USAGE = "Usage: shepherd review [--with <provider/id | agent
 export const FIX_USAGE = "Usage: shepherd fix --tab [--json]   (fix the latest review's findings with models.medium in a herdr sub-agent; never commits)\n       shepherd fix --list [--json]   (print the findings and rules, to fix them in this chat)";
 
 /** Runs a command that may open herdr tabs: binds the fakeable seams, closes the tabs on a signal, prints the result. */
-async function run(rest: string[], io: CliIo, options: CliOptions, open: OpenSession, exec: (workflow: Workflow) => Promise<{ result: CommandResult; data?: unknown }>): Promise<number> {
+export async function run(rest: string[], io: CliIo, options: CliOptions, open: OpenSession, exec: (workflow: Workflow) => Promise<{ result: CommandResult; data?: unknown }>): Promise<number> {
   const json = rest.includes("--json");
   const emit = (result: CommandResult, data?: unknown): number => {
     const text = words(result.text);

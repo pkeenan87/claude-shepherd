@@ -322,29 +322,32 @@ describe("panel click-time writes and stale loads (ticket 03)", () => {
     expect(fallback.slice(-2)).toEqual(["shepherd", "ship"]);
   });
 
-  it("sends /shepherd:build to the focused space's Claude Code session on the target machine", () => {
-    const T = (H() as any).claudeBuildTarget;
+  it("sends Build to the focused space's agent session, whatever its harness, on the target machine", () => {
+    const T = (H() as any).buildTarget;
     const agents = [
       { address: "t1", app: "claude-code", space: "sp1", tab: "tb-other", seq: 9, status: "idle", pane: "p1" },
       { address: "t2", app: "claude-code", space: "sp1", tab: "tb1", seq: 3, status: "working", pane: "p2" },
       { address: "t3", app: "codex", space: "sp1", tab: "tb1", seq: 10, status: "idle", pane: "p3" },
-      { address: "t4", app: "claude-code", space: "sp2", tab: "tb9", seq: 20, status: "idle", pane: "p4" },
+      { address: "t4", app: "codex", space: "sp2", tab: "tb9", seq: 20, status: "idle", pane: "p4" },
       { address: "omarchy/t5", app: "claude-code", space: "sp3", tab: "tb3", seq: 1, status: "idle", pane: "p5" },
     ];
-    // The focused tab's session wins over a busier one in another tab of the same space; other spaces and apps never.
-    expect(T({ agents, focused: { space: "sp1", tab: "tb1" }, machine: null })).toEqual({ terminal: "t2", pane: "p2", argv: ["send", "t2", "--", "/shepherd:build"] });
+    const at = (space: string, tab: string, extra: object = {}) => T({ agents, focused: { space, tab }, machine: null, ...extra });
+    // Claude Code wins over a more recent Codex in the same tab.
+    // The focused tab's session wins over a more recent one in another tab of the same space; other spaces never.
+    expect(at("sp1", "tb1")).toEqual({ terminal: "t2", pane: "p2", argv: ["send", "t2", "--", "/shepherd:build"] });
+    // Codex has no /shepherd:build: it is asked for the installed skill in words.
+    expect(at("sp2", "tb9")).toEqual({ terminal: "t4", pane: "p4", argv: ["send", "t4", "--", "Use the shepherd-build skill to build the approved shepherd plan."] });
     // A focused session wins outright.
-    expect(T({ agents: [...agents.slice(0, 1).map((a) => ({ ...a, focused: true })), ...agents.slice(1)], focused: { space: "sp1", tab: "tb1" }, machine: null }).terminal).toBe("t1");
-    // No session in the focused tab: the most recently changed in the space.
-    expect(T({ agents, focused: { space: "sp1", tab: "tb-none" }, machine: null }).terminal).toBe("t1");
-    // Remote space: the machine's address is used as is.
-    expect(T({ agents, focused: { space: "sp3", tab: "tb3" }, machine: "omarchy" }).argv).toEqual(["send", "omarchy/t5", "--", "/shepherd:build"]);
-    // A session on another machine than the target is not used.
-    expect(T({ agents, focused: { space: "sp3", tab: "tb3" }, machine: null }).error).toMatch(/No Claude Code session/);
-    expect(T({ agents, focused: { space: "sp-empty", tab: "x" }, machine: null }).error).toMatch(/No Claude Code session/);
+    expect(at("sp1", "tb1", { agents: agents.map((a, i) => (i === 0 ? { ...a, focused: true } : a)) }).terminal).toBe("t1");
+    expect(at("sp1", "tb-none").terminal).toBe("t1");
+    // shepherd's own sub-agents (visible tabs, kept terminals) are never told to build.
+    expect(at("sp1", "tb1", { workers: ["t2"] }).terminal).toBe("t3");
+    expect(at("sp1", "tb1", { workers: ["t1", "t2", "t3"] }).error).toMatch(/No agent session/);
+    expect(at("sp3", "tb3", { machine: "omarchy" }).argv).toEqual(["send", "omarchy/t5", "--", "/shepherd:build"]);
+    expect(at("sp3", "tb3").error).toMatch(/No agent session/);
     expect(T({ agents, focused: null, machine: null }).error).toMatch(/No focused herdr space/);
-    const blocked = [{ address: "t1", app: "claude-code", space: "sp1", tab: "tb1", seq: 1, status: "blocked" }];
-    expect(T({ agents: blocked, focused: { space: "sp1", tab: "tb1" }, machine: null }).error).toMatch(/waiting on a prompt/);
+    const blocked = [{ address: "t1", app: "codex", space: "sp1", tab: "tb1", seq: 1, status: "blocked" }];
+    expect(at("sp1", "tb1", { agents: blocked }).error).toMatch(/waiting on a prompt/);
   });
 
   it("preserves optional shepherd argv and path in parseCliDescriptor and remoteCliOutcome", () => {

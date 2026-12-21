@@ -71,6 +71,7 @@ Then add a `pricing` row for every model you use (a model with no row has an unk
 |---|---|
 | `/shepherd:plan <request>` | Inspect the proposed tickets and models before approving. |
 | `/shepherd:build` | Build or resume an approved plan, then review the branch. |
+| `/shepherd:advise` | Get a second opinion from another model (`advisor.model`); also runs on every draft plan. |
 | `/shepherd:review` | Rerun checks, scan the diff and request advisory model feedback. |
 | `/shepherd:status` | See the current ticket and spend. |
 | `/shepherd:cost` | Break down spend by model, job and ticket. |

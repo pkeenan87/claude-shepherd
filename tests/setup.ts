@@ -11,3 +11,4 @@ process.env.USERPROFILE = home;
 // Tests run inside herdr for the people who write them: an unbound code path must fail closed, never open real tabs.
 delete process.env.HC_TERMINAL_ID;
 delete process.env.HC_SCOPE;
+delete process.env.CODEX_THREAD_ID;

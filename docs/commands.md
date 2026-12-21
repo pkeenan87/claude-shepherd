@@ -1,6 +1,6 @@
 # Commands
 
-Eight slash commands, backed by the `shepherd` CLI. A skill tells Claude Code which CLI calls to make; every rule (validation, redaction, ticket sizing, phases, budgets, approval, commits) is in the CLI. `/shepherd:build` and `/shepherd:review` never push or open PRs; remote operations exist only in `/shepherd:ship` (`--push`/`--pr`) and `/shepherd:cleanup --remote`, both gated by Claude Code's `PreToolUse` confirmation prompt.
+Nine slash commands, backed by the `shepherd` CLI. A skill tells Claude Code which CLI calls to make; every rule (validation, redaction, ticket sizing, phases, budgets, approval, commits) is in the CLI. `/shepherd:build` and `/shepherd:review` never push or open PRs; remote operations exist only in `/shepherd:ship` (`--push`/`--pr`) and `/shepherd:cleanup --remote`, both gated by Claude Code's `PreToolUse` confirmation prompt.
 
 | Command | Effect |
 |---|---|
@@ -9,6 +9,7 @@ Eight slash commands, backed by the `shepherd` CLI. A skill tells Claude Code wh
 | `/shepherd:status` | Concise dashboard of active task, ticket progress, spend, and cache warmth. |
 | `/shepherd:build` | Build approved tickets in Herdr and review the branch on success. |
 | `/shepherd:review [--with <model>]...` | Checks, static scan and single- or multi-model parallel review with consensus badges. |
+| `/shepherd:advise [<question>]` | Second opinion from another model on a decision, a bug or the draft plan. |
 | `/shepherd:ship` | Branch preflight, PR body generator, and confirmation-gated `--push` / `--pr`. |
 | `/shepherd:cleanup` | Preview and clean stale worktrees, merged local/remote branches, closed plan mirrors, and expired sessions. |
 | `/shepherd:cost` | Spend by model, job, task, and ticket against budgets (with tokens, cache-hit %, and API-equivalent value). |
@@ -27,6 +28,7 @@ shepherd task <list|use <name>|close [<name>] [--force]>
 shepherd build [--once] [--json] | pause
 shepherd review [--with <model>]... [--json]
 shepherd fix <--tab|--list> [--json]
+shepherd advise [--plan] [--with <model>] [--json] [<question> | -]   second opinion; - reads the brief from stdin
 shepherd ship [--push | --pr [--draft]] [--base <branch>] [--json]
 shepherd cleanup [--dry-run] [--worktrees] [--branches] [--plans] [--sessions] [--remote] [--force] [--json]
 shepherd hook <stop|prompt|pretool|precompact|postcompact>   the plugin's hooks; reads hook JSON on stdin

@@ -255,3 +255,38 @@ describe("execFileExec", () => {
     expect((await execFileExec()("/no/such/hc-binary", [], {})).spawnError).toBe("ENOENT");
   });
 });
+
+describe("the parent terminal under Codex", () => {
+  const row = (address: string, extra: object = {}) => ({ address, agent: "codex", cwd: "/work/repo", state: "live", status: "working", ...extra });
+  async function parentFor(env: Record<string, string>, terminals: object[]) {
+    const { exec, calls } = fakeHerdr({ ls: [ok({ terminals })], get: [ok({ address: "x" })], run: [ok({ address: "t50" })] });
+    const client = createHerdrClient({ exec, env, cwd: "/work/repo/src" });
+    const self = await client.self();
+    await client.run({ argv: ["agy"] });
+    const args = calls.find((c) => c.args[0] === "run")!.args;
+    return { self, parent: args.includes("--parent") ? args[args.indexOf("--parent") + 1] : undefined, listed: calls.filter((c) => c.args[0] === "ls").length };
+  }
+  const codex = { CODEX_THREAD_ID: "thread" };
+
+  it("uses the working Codex terminal of this folder when a shared app-server gave another terminal's id, or none", async () => {
+    const rows = [row("t9"), row("t3", { status: "idle" }), row("t4", { cwd: "/work/other" }), row("t5", { agent: "claude-code" })];
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t1" }, rows)).toEqual({ self: { terminal: "t9" }, parent: "t9", listed: 1 });
+    expect(await parentFor(codex, rows)).toMatchObject({ self: { terminal: "t9" }, parent: "t9" });
+    // The server's own terminal (it reports no status), and an idle Codex in another folder that started the daemon.
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t2" }, [...rows, row("t2", { status: null })])).toMatchObject({ parent: "t9" });
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t2" }, [...rows, row("t2", { status: "idle", cwd: "/work/other" })])).toMatchObject({ parent: "t9" });
+  });
+
+  it("keeps the id it was given when that is right, or when the choice is ambiguous", async () => {
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t9" }, [row("t9"), row("t8")])).toMatchObject({ self: { terminal: "t9" }, parent: undefined });
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t1" }, [row("t9"), row("t8")])).toMatchObject({ self: { terminal: "t1" }, parent: undefined });
+    // It may just have gone idle, or have been started in another folder: still this session.
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t1" }, [row("t1", { status: "idle" }), row("t9")])).toMatchObject({ self: { terminal: "t1" }, parent: undefined });
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t1" }, [row("t1", { cwd: "/elsewhere" }), row("t9")])).toMatchObject({ self: { terminal: "t1" }, parent: undefined });
+    expect(await parentFor({ ...codex, HC_TERMINAL_ID: "t1" }, [])).toMatchObject({ self: { terminal: "t1" }, parent: undefined });
+  });
+
+  it("does not look for a terminal under other harnesses", async () => {
+    expect(await parentFor({ HC_TERMINAL_ID: "t1" }, [row("t9")])).toEqual({ self: { terminal: "t1" }, parent: undefined, listed: 0 });
+  });
+});

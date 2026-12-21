@@ -5,6 +5,7 @@ import { GitWorkspace } from "../git/workspace.js";
 import { TaskStore } from "../storage/store.js";
 import { buildReport, buildStatus, finishChunk, nextChunk, pauseBuild, peekNextTicket, startBuild, unstartChunk } from "./build.js";
 import { budgetState, observeUsage, recordAgentUsage, recordPiUsage } from "./budget.js";
+import { advise, type AdviseOptions } from "./advise.js";
 import { runCleanup, type CleanupOptions } from "./cleanup.js";
 import { active, fail, guard, type WorkflowContext } from "./context.js";
 import { ledgerChildSession, sweepTicketSessions } from "../herdr/session-file.js";
@@ -229,6 +230,11 @@ export class Workflow {
   /** `/review [--with <model>]`: checks, static scan, and the advisory model pass over the changes against the base branch; offers to fix the findings in this session. Never commits or pushes. */
   review(args = ""): Promise<CommandResult> {
     return review(this.ctx, args);
+  }
+
+  /** `shepherd advise`: a second opinion on a brief or the draft plan, from `advisor.model` in a herdr sub-agent. */
+  advise(options: AdviseOptions): Promise<CommandResult> {
+    return guard(() => advise(this.ctx, options));
   }
 
   /** The latest saved review report and where it is on disk; undefined before any review. */
