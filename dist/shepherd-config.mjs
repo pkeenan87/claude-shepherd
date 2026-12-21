@@ -7471,15 +7471,21 @@ import path from "node:path";
 // src/pricing-defaults.ts
 var DEFAULT_PRICING = [
   // Anthropic (Claude 5.6 / 5.5 / Fable 5.2 + 2026 prior-gen fallbacks)
-  { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125 },
-  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
-  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
-  { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
-  { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
-  { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10 },
-  { provider: "anthropic", model: "claude-opus-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5, outputPerMillionUsd: 25, cacheReadPerMillionUsd: 0.5, cacheWritePerMillionUsd: 6.25 },
-  { provider: "anthropic", model: "claude-sonnet-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75 },
-  { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25 },
+  { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125, cacheWrite1hPerMillionUsd: 0.2 },
+  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5, cacheWrite1hPerMillionUsd: 4 },
+  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5, cacheWrite1hPerMillionUsd: 8 },
+  { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5, cacheWrite1hPerMillionUsd: 4 },
+  { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5, cacheWrite1hPerMillionUsd: 8 },
+  { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-opus-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5, outputPerMillionUsd: 25, cacheReadPerMillionUsd: 0.5, cacheWritePerMillionUsd: 6.25, cacheWrite1hPerMillionUsd: 10 },
+  { provider: "anthropic", model: "claude-sonnet-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75, cacheWrite1hPerMillionUsd: 6 },
+  { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25, cacheWrite1hPerMillionUsd: 2 },
+  // Per-request tiers: the transcript parsers tag the model id (`tierModelId`), so each tier is a row of its own.
+  // Haiku 5.5 with a prompt over 100k tokens, and fast mode.
+  { provider: "anthropic", model: "claude-haiku-5-5[long]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.5, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.05, cacheWritePerMillionUsd: 0.625, cacheWrite1hPerMillionUsd: 1 },
+  { provider: "anthropic", model: "claude-opus-5-6[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-opus-5-5[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-fable-5-2[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 16, outputPerMillionUsd: 80, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 20, cacheWrite1hPerMillionUsd: 32 },
   // OpenAI / Codex (GPT-6 family + GPT-5.4 / Codex)
   { provider: "openai", model: "gpt-6.3-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10 },
   { provider: "openai", model: "gpt-6.2-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4 },
@@ -7541,8 +7547,14 @@ var ALIASES = {
   helium: "gemini-helium",
   "gemini-4-helium": "gemini-helium"
 };
+var TIER_TAG = /\[(?:long|fast)\]$/;
+function isTierModelId(model) {
+  return TIER_TAG.test(model);
+}
 function canonicalModelId(provider, model) {
   let clean = model.trim().toLowerCase();
+  const tag = TIER_TAG.exec(clean)?.[0];
+  if (tag) return `${canonicalModelId(provider, clean.slice(0, -tag.length))}${tag}`;
   clean = clean.replace(/\[optimize_for=[^\]]*\]/g, "").trim();
   clean = clean.replace(/\s+/g, "-");
   if (clean.startsWith("cursor-") && clean !== "cursor-small") clean = clean.slice("cursor-".length);
@@ -7756,7 +7768,7 @@ function normalizePricing(value, where) {
         invalid(where, `${field}.${key2}`, "must be a finite number >= 0");
       }
     }
-    for (const key2 of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd"]) {
+    for (const key2 of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd", "cacheWrite1hPerMillionUsd"]) {
       if (item[key2] !== void 0 && (typeof item[key2] !== "number" || !Number.isFinite(item[key2]) || item[key2] < 0)) {
         invalid(where, `${field}.${key2}`, "must be a finite number >= 0");
       }
@@ -8209,13 +8221,16 @@ function estimateUnknownMicro(record, pricing) {
   const listed = typeof record.listPriceUsd === "number" && record.listPriceUsd > 0 ? toMicro(record.listPriceUsd) : null;
   if (record.inputTokens === null && record.outputTokens === null) return listed;
   const rows = pricing.filter(
-    (row) => row.provider === record.provider && !(isBuiltinPriceRow(row) && row.inputPerMillionUsd === 0 && row.outputPerMillionUsd === 0 && (row.cacheReadPerMillionUsd ?? 0) === 0 && (row.cacheWritePerMillionUsd ?? 0) === 0)
+    (row) => row.provider === record.provider && // A tier row prices only calls ledgered under its own id, so it is not every unknown model's worst case.
+    !(isTierModelId(row.model) && row.model !== record.model) && !(isBuiltinPriceRow(row) && row.inputPerMillionUsd === 0 && row.outputPerMillionUsd === 0 && (row.cacheReadPerMillionUsd ?? 0) === 0 && (row.cacheWritePerMillionUsd ?? 0) === 0)
   );
   if (rows.length === 0) return listed;
   let worst = 0;
+  const write1h = Math.min(record.cacheWrite1hTokens ?? 0, record.cacheWriteTokens ?? 0);
   for (const row of rows) {
+    const writeRate = row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd;
     const usd = ((record.inputTokens ?? 0) * row.inputPerMillionUsd + (record.outputTokens ?? 0) * row.outputPerMillionUsd + // As in estimateUsd: a row without cache rates bills cache tokens at the input rate, never free.
-    (record.cacheReadTokens ?? 0) * (row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) + (record.cacheWriteTokens ?? 0) * (row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd)) / MICRO;
+    (record.cacheReadTokens ?? 0) * (row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) + ((record.cacheWriteTokens ?? 0) - write1h) * writeRate + write1h * (row.cacheWrite1hPerMillionUsd ?? writeRate)) / MICRO;
     worst = Math.max(worst, toMicro(usd));
   }
   return Math.max(worst, listed ?? 0);
@@ -8944,18 +8959,18 @@ var DISCOVER_MAX_BUFFER = 16 * 1024 * 1024;
 var CURSOR_SMART_SETTINGS = ["cost", "balanced", "intelligence"];
 var CURATED = {
   claude: [
-    { id: "opus", label: "Claude Opus (alias)", note: "highest reasoning" },
-    { id: "sonnet", label: "Claude Sonnet (alias)", note: "balanced default" },
-    { id: "haiku", label: "Claude Haiku (alias)", note: "fast & low cost" },
-    { id: "fable", label: "Claude Fable (alias)", note: "deep advisor" },
-    { id: "opusplan", label: "Claude OpusPlan (alias)", note: "opus plan, sonnet build" },
-    { id: "best", label: "Claude Best (alias)" },
     { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
     { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
-    { id: "claude-fable-5-2", label: "Claude Fable 5.2" }
+    { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
+    { id: "opus", label: "Claude Opus (alias)", note: "highest reasoning" },
+    { id: "sonnet", label: "Claude Sonnet (alias)", note: "balanced default" },
+    { id: "haiku", label: "Claude Haiku (alias)", note: "fast & low cost" },
+    { id: "fable", label: "Claude Fable (alias)", note: "deep advisor" },
+    { id: "opusplan", label: "Claude OpusPlan (alias)", note: "opus plan, sonnet build" },
+    { id: "best", label: "Claude Best (alias)" }
   ],
   codex: [
     { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", note: "most capable" },
@@ -9111,7 +9126,7 @@ function piModelCatalog(pricing = DEFAULT_PRICING, at = /* @__PURE__ */ new Date
   const out = [];
   for (const row of rows) {
     const value = `${row.provider}/${row.model}`;
-    if (seen.has(value)) continue;
+    if (seen.has(value) || isTierModelId(row.model)) continue;
     seen.add(value);
     const active2 = priceFor(rows, row.provider, row.model, at) ?? row;
     out.push({
@@ -9490,7 +9505,7 @@ var LOCAL_PRESETS = [
   { name: "Ollama", baseUrl: "http://127.0.0.1:11434/v1" },
   { name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" }
 ];
-var SET_KEYS = ["models.low", "models.medium", "models.high", "models.review", "local.baseUrl", "budgets.taskUsd", "budgets.dailyUsd", "budgets.idleAction", "review.reviewers"];
+var SET_KEYS = ["models.low", "models.medium", "models.high", "models.review", "advisor.model", "local.baseUrl", "budgets.taskUsd", "budgets.dailyUsd", "budgets.idleAction", "review.reviewers"];
 var PHASE_LABELS = { PLANNING: "plan", AWAITING_PLAN_APPROVAL: "plan", IMPLEMENTING: "build", REVIEWING: "review" };
 var RECENT_CLOSED = 8;
 function isRecord2(value) {
@@ -9551,6 +9566,7 @@ function effective(cwd) {
     if (isRecord2(user?.models)) {
       for (const key of MODEL_KEYS) if (typeof user.models[key] === "string") config.models[key] = user.models[key];
     }
+    if (isRecord2(user?.advisor) && typeof user.advisor.model === "string") config.advisor = { ...config.advisor, model: user.advisor.model };
     if (isRecord2(user?.budgets)) {
       for (const key of ["taskUsd", "dailyUsd"]) if (typeof user.budgets[key] === "number") config.budgets[key] = user.budgets[key];
     }
@@ -9583,6 +9599,17 @@ function modelRow(key, eff) {
   const userModels = isRecord2(eff.user?.models) ? eff.user.models : void 0;
   const projectModels = isRecord2(eff.project?.models) ? eff.project.models : void 0;
   const source = projectModels ? key in projectModels ? "project" : "default" : userModels && key in userModels ? "user" : "default";
+  return describeModel(value, source, config);
+}
+function advisorRow(eff) {
+  const { config } = eff;
+  const userAdvisor = isRecord2(eff.user?.advisor) ? eff.user.advisor : void 0;
+  const projectAdvisor = isRecord2(eff.project?.advisor) ? eff.project.advisor : void 0;
+  const source = projectAdvisor ? "model" in projectAdvisor ? "project" : "default" : userAdvisor && "model" in userAdvisor ? "user" : "default";
+  const set = config.advisor.model !== void 0;
+  return { ...describeModel(config.advisor.model ?? config.models.review, source, config), set, shadowedByProject: !!projectAdvisor };
+}
+function describeModel(value, source, config) {
   const row = { value, source, kind: "pi" };
   let problem = ticketModelProblem(value, config);
   try {
@@ -9762,6 +9789,7 @@ function show(cwd) {
     cwd,
     models: Object.fromEntries(MODEL_KEYS.map((key) => [key, modelRow(key, eff)])),
     modelsShadowedByProject: isRecord2(eff.project?.models),
+    advisor: advisorRow(eff),
     reviewReviewers: (config.review.reviewers ?? []).map((spec) => normalizeReviewerSpec(spec)),
     local: {
       configured: !!config.local,
@@ -9910,7 +9938,7 @@ function setKey(cwd, key, value, expect) {
       }
       parsed = items.length > 0 ? items : void 0;
     }
-  } else if (key.startsWith("models.")) {
+  } else if (key.startsWith("models.") || key === "advisor.model") {
     if (text !== "") {
       const problem = ticketModelProblem(text, effective(cwd).config);
       if (problem) return refuse(`${key}: ${problem}`);

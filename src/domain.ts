@@ -92,6 +92,8 @@ export interface TokenUsage {
   output: number | null;
   cacheRead: number | null;
   cacheWrite: number | null;
+  /** The part of `cacheWrite` written to the 1-hour cache, when there was any. */
+  cacheWrite1h?: number;
   requests: number;
   /** Pi's own price for the call (its model catalog), when Pi reported one. Stored, and used to estimate an unpriced row. */
   listPriceUsd?: number;
@@ -110,6 +112,8 @@ export interface CostRecord {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
+  /** The part of `cacheWriteTokens` written to the 1-hour cache; absent when none, and on rows older than the split. */
+  cacheWrite1hTokens?: number;
   actualUsd: number | null;
   /**
    * Pi's own price for the call (its model catalog). Never the charge: `actualUsd` comes from the config's rows. Budgets

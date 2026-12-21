@@ -279,6 +279,11 @@ describe("hook prompt: idle warning", () => {
     expect(msg).toContain("/compact");
   });
 
+  it("prices the idle warning at the 1-hour cache-write rate Claude Code uses", async () => {
+    const t = await idle(CONFIG().replace("cacheWritePerMillionUsd: 6.25", "cacheWritePerMillionUsd: 6.25, cacheWrite1hPerMillionUsd: 10"));
+    expect(JSON.stringify(await t.prompt("hello"))).toContain("≈$2.50 at claude-opus-5-5 rates");
+  });
+
   it("blocks once per idle stretch when budgets.idleAction is block, and stays silent when off", async () => {
     const blocking = await idle(CONFIG(", idleAction: block"));
     const blocked = await blocking.prompt("hello");

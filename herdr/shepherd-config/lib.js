@@ -56,6 +56,70 @@ export function agentPick(row, name) {
   return row.kind === "agent" && row.agent === name ? { agent: name } : { agent: name, agentModel: "" };
 }
 
+// The config key and the `show` row behind a model row of the panel: the advisor is not under `models`.
+export function modelConfigKey(key) {
+  return key === "advisor" ? "advisor.model" : "models." + key;
+}
+
+export function modelDataRow(data, key) {
+  return key === "advisor" ? data?.advisor : data?.models?.[key];
+}
+
+// The model dropdown items of an agent, from its catalog models; `value` is the bare model id.
+export function agentModelItems(models) {
+  return [
+    { value: "", label: "(agent default)", sub: "let the CLI choose its default model" },
+    ...(models ?? []).map((m) => ({
+      value: m.id,
+      label: m.label || m.id,
+      sub: [m.id, m.pricing ? `$${m.pricing.input}/$${m.pricing.output}` : m.note].filter(Boolean).join(" · "),
+      ...(m.source === "live" ? { badge: "live" } : {}),
+    })),
+  ];
+}
+
+export function piModelItems(piModels) {
+  return (piModels ?? []).map((m) => ({
+    value: m.value,
+    label: m.value,
+    sub: m.pricing ? `$${m.pricing.input}/M in · $${m.pricing.output}/M out` : undefined,
+    badge: m.group,
+  }));
+}
+
+// The reviewer picker's first dropdown: every agent, Pi, and Local when the local server lists models.
+export function reviewerSources(agents, localModels) {
+  return [
+    ...(agents ?? []).map((name) => ({ value: "agent:" + name, label: name, agent: name })),
+    { value: "pi", label: "Pi" },
+    ...((localModels ?? []).length > 0 ? [{ value: "local", label: "Local" }] : []),
+  ];
+}
+
+// The second dropdown for a source: every item's value is the full reviewer model string.
+export function reviewerModelItems(source, { agentsWithModelFlag, catalog, localModels } = {}) {
+  if (source === "pi") return piModelItems(catalog?.piModels);
+  if (source === "local") return (localModels ?? []).map((m) => ({ value: "local/" + m.id, label: m.id, sub: `${ctxText(m.contextWindow)} context` }));
+  if (!source?.startsWith("agent:")) return [];
+  const name = source.slice("agent:".length);
+  const models = (agentsWithModelFlag ?? []).includes(name) ? catalog?.agents?.[name]?.models : [];
+  return agentModelItems(models).flatMap((item) => {
+    const r = modelValue("agent", { agent: name, agentModel: item.value });
+    return r.error ? [] : [{ ...item, value: r.value }];
+  });
+}
+
+// The reviewers as they are written back: a bare model unless it carries a name or focus.
+export function reviewerEntries(current) {
+  return (current ?? []).map((r) => (r.name || r.focus ? r : r.model));
+}
+
+// The list with `model` appended: { next }, or { error } when it is already there.
+export function addReviewer(current, model) {
+  if ((current ?? []).some((r) => r.model === model)) return { error: `${model} is already in the list.` };
+  return { next: [...reviewerEntries(current), model] };
+}
+
 // "$4.05", "$0.0042" for small amounts, "$0" for none.
 export function fmtUsd(n) {
   if (typeof n !== "number" || !Number.isFinite(n)) return "—";

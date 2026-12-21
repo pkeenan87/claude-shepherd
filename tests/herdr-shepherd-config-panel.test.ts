@@ -16,6 +16,12 @@ type Helpers = {
   setArgv(root: string, key: string, value: string, sha?: string): string[];
   numberText(n: unknown): string;
   positive(text: string): number | null;
+  modelConfigKey(key: string): string;
+  modelDataRow(data: unknown, key: string): unknown;
+  reviewerSources(agents: string[], localModels: unknown[]): { value: string }[];
+  reviewerModelItems(source: string, options: Record<string, unknown>): { value: string; label: string }[];
+  reviewerEntries(current: { model: string; focus?: string }[]): unknown[];
+  addReviewer(current: { model: string; focus?: string }[], model: string): { next?: unknown[]; error?: string };
 };
 let h: Helpers;
 beforeAll(async () => {
@@ -34,6 +40,40 @@ describe("panel helpers", () => {
     expect(h.agentPick(row, "codex")).toEqual({ agent: "codex", agentModel: "" });
     expect(h.agentPick(row, "claude")).toEqual({ agent: "claude" });
     expect(h.agentPick({ kind: "pi" }, "claude")).toEqual({ agent: "claude", agentModel: "" });
+  });
+
+  it("maps the advisor row to its own key and data", () => {
+    expect(h.modelConfigKey("low")).toBe("models.low");
+    expect(h.modelConfigKey("advisor")).toBe("advisor.model");
+    expect(h.modelDataRow({ models: { low: 1 }, advisor: 2 }, "low")).toBe(1);
+    expect(h.modelDataRow({ models: {}, advisor: 2 }, "advisor")).toBe(2);
+    expect(h.modelDataRow({ models: {} }, "advisor")).toBeUndefined();
+  });
+
+  it("offers every agent, Pi, and Local only when it has models", () => {
+    expect(h.reviewerSources(["claude", "codex"], []).map((s) => s.value)).toEqual(["agent:claude", "agent:codex", "pi"]);
+    expect(h.reviewerSources([], [{ id: "q" }]).map((s) => s.value)).toEqual(["pi", "local"]);
+  });
+
+  it("builds full reviewer values for each source", () => {
+    const catalog = { agents: { claude: { models: [{ id: "claude-opus-5-6", label: "Claude Opus 5.6" }] }, x: { models: [{ id: "m" }] } }, piModels: [{ value: "openai/gpt-6.3-astra" }] };
+    const options = { agentsWithModelFlag: ["claude"], catalog, localModels: [{ id: "q", contextWindow: 8192 }] };
+    const values = (source: string) => h.reviewerModelItems(source, options).map((item) => item.value);
+    expect(values("agent:claude")).toEqual(["agent:claude", "agent:claude/claude-opus-5-6"]);
+    expect(values("agent:x")).toEqual(["agent:x"]);
+    expect(values("pi")).toEqual(["openai/gpt-6.3-astra"]);
+    expect(values("local")).toEqual(["local/q"]);
+    expect(values("")).toEqual([]);
+    // A catalog id that modelValue refuses is not offered.
+    const spaced = { agents: { claude: { models: [{ id: "a b" }] } } };
+    expect(h.reviewerModelItems("agent:claude", { ...options, catalog: spaced }).map((item) => item.value)).toEqual(["agent:claude"]);
+  });
+
+  it("keeps named and focused reviewers on add, and refuses a duplicate", () => {
+    const current = [{ model: "agent:codex/gpt-6" }, { model: "agent:claude/opus", focus: "security" }];
+    expect(h.reviewerEntries(current)).toEqual(["agent:codex/gpt-6", current[1]]);
+    expect(h.addReviewer(current, "xai/grok-5").next).toEqual(["agent:codex/gpt-6", current[1], "xai/grok-5"]);
+    expect(h.addReviewer(current, "agent:claude/opus").error).toContain("already");
   });
 
   it("builds the models.* value for each kind", () => {

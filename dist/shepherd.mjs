@@ -7378,15 +7378,21 @@ import path from "node:path";
 // src/pricing-defaults.ts
 var DEFAULT_PRICING = [
   // Anthropic (Claude 5.6 / 5.5 / Fable 5.2 + 2026 prior-gen fallbacks)
-  { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125 },
-  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
-  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
-  { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
-  { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5 },
-  { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10 },
-  { provider: "anthropic", model: "claude-opus-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5, outputPerMillionUsd: 25, cacheReadPerMillionUsd: 0.5, cacheWritePerMillionUsd: 6.25 },
-  { provider: "anthropic", model: "claude-sonnet-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75 },
-  { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25 },
+  { provider: "anthropic", model: "claude-haiku-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5, cacheReadPerMillionUsd: 0.01, cacheWritePerMillionUsd: 0.125, cacheWrite1hPerMillionUsd: 0.2 },
+  { provider: "anthropic", model: "claude-sonnet-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5, cacheWrite1hPerMillionUsd: 4 },
+  { provider: "anthropic", model: "claude-opus-5-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5, cacheWrite1hPerMillionUsd: 8 },
+  { provider: "anthropic", model: "claude-sonnet-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5, cacheWrite1hPerMillionUsd: 4 },
+  { provider: "anthropic", model: "claude-opus-5-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 4, outputPerMillionUsd: 20, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 5, cacheWrite1hPerMillionUsd: 8 },
+  { provider: "anthropic", model: "claude-fable-5-2", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.2, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-opus-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 5, outputPerMillionUsd: 25, cacheReadPerMillionUsd: 0.5, cacheWritePerMillionUsd: 6.25, cacheWrite1hPerMillionUsd: 10 },
+  { provider: "anthropic", model: "claude-sonnet-4-6", effectiveFrom: "2026-01-01", inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75, cacheWrite1hPerMillionUsd: 6 },
+  { provider: "anthropic", model: "claude-haiku-4-5", effectiveFrom: "2026-01-01", inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25, cacheWrite1hPerMillionUsd: 2 },
+  // Per-request tiers: the transcript parsers tag the model id (`tierModelId`), so each tier is a row of its own.
+  // Haiku 5.5 with a prompt over 100k tokens, and fast mode.
+  { provider: "anthropic", model: "claude-haiku-5-5[long]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 0.5, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.05, cacheWritePerMillionUsd: 0.625, cacheWrite1hPerMillionUsd: 1 },
+  { provider: "anthropic", model: "claude-opus-5-6[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-opus-5-5[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10, cacheWrite1hPerMillionUsd: 16 },
+  { provider: "anthropic", model: "claude-fable-5-2[fast]", effectiveFrom: "2026-01-01", inputPerMillionUsd: 16, outputPerMillionUsd: 80, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 20, cacheWrite1hPerMillionUsd: 32 },
   // OpenAI / Codex (GPT-6 family + GPT-5.4 / Codex)
   { provider: "openai", model: "gpt-6.3-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10 },
   { provider: "openai", model: "gpt-6.2-astra", effectiveFrom: "2026-01-01", inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4 },
@@ -7448,8 +7454,22 @@ var ALIASES = {
   helium: "gemini-helium",
   "gemini-4-helium": "gemini-helium"
 };
+var TIER_TAG = /\[(?:long|fast)\]$/;
+var LONG_PROMPT_TOKENS = 1e5;
+var FAST_MODELS = /* @__PURE__ */ new Set(["claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2"]);
+function isTierModelId(model) {
+  return TIER_TAG.test(model);
+}
+function tierModelId(provider, model, request) {
+  if (provider !== "anthropic" || isTierModelId(model)) return model;
+  const base = canonicalModelId(provider, model);
+  if (base === "claude-haiku-5-5") return request.promptTokens > LONG_PROMPT_TOKENS ? `${model}[long]` : model;
+  return request.fast && FAST_MODELS.has(base) ? `${model}[fast]` : model;
+}
 function canonicalModelId(provider, model) {
   let clean = model.trim().toLowerCase();
+  const tag = TIER_TAG.exec(clean)?.[0];
+  if (tag) return `${canonicalModelId(provider, clean.slice(0, -tag.length))}${tag}`;
   clean = clean.replace(/\[optimize_for=[^\]]*\]/g, "").trim();
   clean = clean.replace(/\s+/g, "-");
   if (clean.startsWith("cursor-") && clean !== "cursor-small") clean = clean.slice("cursor-".length);
@@ -7788,7 +7808,7 @@ function normalizePricing(value, where) {
         invalid(where, `${field}.${key2}`, "must be a finite number >= 0");
       }
     }
-    for (const key2 of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd"]) {
+    for (const key2 of ["cacheReadPerMillionUsd", "cacheWritePerMillionUsd", "cacheWrite1hPerMillionUsd"]) {
       if (item[key2] !== void 0 && (typeof item[key2] !== "number" || !Number.isFinite(item[key2]) || item[key2] < 0)) {
         invalid(where, `${field}.${key2}`, "must be a finite number >= 0");
       }
@@ -8195,7 +8215,9 @@ function estimateUsd(row, usage2) {
   if (usage2.input === null || usage2.output === null) return null;
   if ((row.cacheReadPerMillionUsd ?? 0) > 0 && usage2.cacheRead === null) return null;
   if ((row.cacheWritePerMillionUsd ?? 0) > 0 && usage2.cacheWrite === null) return null;
-  const scaled = usage2.input * toMicroUsd(row.inputPerMillionUsd) + usage2.output * toMicroUsd(row.outputPerMillionUsd) + (usage2.cacheRead ?? 0) * toMicroUsd(row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) + (usage2.cacheWrite ?? 0) * toMicroUsd(row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd);
+  const write1h = Math.min(usage2.cacheWrite1h ?? 0, usage2.cacheWrite ?? 0);
+  const writeRate = row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd;
+  const scaled = usage2.input * toMicroUsd(row.inputPerMillionUsd) + usage2.output * toMicroUsd(row.outputPerMillionUsd) + (usage2.cacheRead ?? 0) * toMicroUsd(row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) + ((usage2.cacheWrite ?? 0) - write1h) * toMicroUsd(writeRate) + write1h * toMicroUsd(row.cacheWrite1hPerMillionUsd ?? writeRate);
   return fromMicroUsd(Math.round(scaled / MICRO));
 }
 function unpricedConfigModels(config, at = /* @__PURE__ */ new Date()) {
@@ -8245,6 +8267,7 @@ function buildCostRecord(input, pricing, at, id) {
     outputTokens: input.usage.output,
     cacheReadTokens: input.usage.cacheRead,
     cacheWriteTokens: input.usage.cacheWrite,
+    ...input.usage.cacheWrite1h ? { cacheWrite1hTokens: input.usage.cacheWrite1h } : {},
     actualUsd,
     ...typeof input.usage.listPriceUsd === "number" && Number.isFinite(input.usage.listPriceUsd) ? { listPriceUsd: input.usage.listPriceUsd } : {},
     usageKnown: actualUsd !== null,
@@ -8276,13 +8299,16 @@ function estimateUnknownMicro(record2, pricing) {
   const listed = typeof record2.listPriceUsd === "number" && record2.listPriceUsd > 0 ? toMicro(record2.listPriceUsd) : null;
   if (record2.inputTokens === null && record2.outputTokens === null) return listed;
   const rows = pricing.filter(
-    (row) => row.provider === record2.provider && !(isBuiltinPriceRow(row) && row.inputPerMillionUsd === 0 && row.outputPerMillionUsd === 0 && (row.cacheReadPerMillionUsd ?? 0) === 0 && (row.cacheWritePerMillionUsd ?? 0) === 0)
+    (row) => row.provider === record2.provider && // A tier row prices only calls ledgered under its own id, so it is not every unknown model's worst case.
+    !(isTierModelId(row.model) && row.model !== record2.model) && !(isBuiltinPriceRow(row) && row.inputPerMillionUsd === 0 && row.outputPerMillionUsd === 0 && (row.cacheReadPerMillionUsd ?? 0) === 0 && (row.cacheWritePerMillionUsd ?? 0) === 0)
   );
   if (rows.length === 0) return listed;
   let worst = 0;
+  const write1h = Math.min(record2.cacheWrite1hTokens ?? 0, record2.cacheWriteTokens ?? 0);
   for (const row of rows) {
+    const writeRate = row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd;
     const usd = ((record2.inputTokens ?? 0) * row.inputPerMillionUsd + (record2.outputTokens ?? 0) * row.outputPerMillionUsd + // As in estimateUsd: a row without cache rates bills cache tokens at the input rate, never free.
-    (record2.cacheReadTokens ?? 0) * (row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) + (record2.cacheWriteTokens ?? 0) * (row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd)) / MICRO2;
+    (record2.cacheReadTokens ?? 0) * (row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) + ((record2.cacheWriteTokens ?? 0) - write1h) * writeRate + write1h * (row.cacheWrite1hPerMillionUsd ?? writeRate)) / MICRO2;
     worst = Math.max(worst, toMicro(usd));
   }
   return Math.max(worst, listed ?? 0);
@@ -9888,7 +9914,7 @@ var READERS = {
   agy: "agy"
 };
 var PRICING_PROVIDER = { claude: "anthropic", codex: "openai", gemini: "google", agy: "google" };
-var ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0 };
+var ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, requests: 0 };
 var num = (value) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 function claudeProjectSlug(cwd) {
   return cwd.replace(/[^A-Za-z0-9]/g, "-");
@@ -9940,11 +9966,13 @@ var isRecord2 = (value) => !!value && typeof value === "object" && !Array.isArra
 function claudeMessages(buffer, before) {
   const earlierMax = /* @__PURE__ */ new Map();
   const afterMax = /* @__PURE__ */ new Map();
+  const fast = /* @__PURE__ */ new Set();
   const maxTotals = (a, b) => ({
     input: Math.max(a.input, b.input),
     output: Math.max(a.output, b.output),
     cacheRead: Math.max(a.cacheRead, b.cacheRead),
     cacheWrite: Math.max(a.cacheWrite, b.cacheWrite),
+    cacheWrite1h: Math.max(a.cacheWrite1h, b.cacheWrite1h),
     requests: 1
   });
   for (const { start, value } of lines(buffer)) {
@@ -9954,7 +9982,10 @@ function claudeMessages(buffer, before) {
     const id = typeof message.id === "string" ? message.id : void 0;
     if (!id) continue;
     const usage2 = isRecord2(message.usage) ? message.usage : {};
-    const totals = { input: num(usage2.input_tokens), output: num(usage2.output_tokens), cacheRead: num(usage2.cache_read_input_tokens), cacheWrite: num(usage2.cache_creation_input_tokens), requests: 1 };
+    const created = isRecord2(usage2.cache_creation) ? usage2.cache_creation : {};
+    const cacheWrite = num(usage2.cache_creation_input_tokens);
+    const totals = { input: num(usage2.input_tokens), output: num(usage2.output_tokens), cacheRead: num(usage2.cache_read_input_tokens), cacheWrite, cacheWrite1h: Math.min(num(created.ephemeral_1h_input_tokens), cacheWrite), requests: 1 };
+    if (usage2.speed === "fast") fast.add(id);
     if (before(start, value)) {
       const prev = earlierMax.get(id);
       earlierMax.set(id, prev ? maxTotals(prev, totals) : totals);
@@ -9968,8 +9999,10 @@ function claudeMessages(buffer, before) {
   const found = /* @__PURE__ */ new Map();
   for (const [id, item] of afterMax) {
     const prev = earlierMax.get(id);
+    const whole = prev ? maxTotals(prev, item.totals) : item.totals;
+    const model = tierModelId(item.provider, item.model, { promptTokens: whole.input + whole.cacheRead + whole.cacheWrite, fast: fast.has(id) });
     if (!prev) {
-      found.set(id, item);
+      found.set(id, { ...item, model });
       continue;
     }
     const delta = {
@@ -9977,10 +10010,11 @@ function claudeMessages(buffer, before) {
       output: Math.max(0, item.totals.output - prev.output),
       cacheRead: Math.max(0, item.totals.cacheRead - prev.cacheRead),
       cacheWrite: Math.max(0, item.totals.cacheWrite - prev.cacheWrite),
+      cacheWrite1h: Math.max(0, item.totals.cacheWrite1h - prev.cacheWrite1h),
       requests: 0
     };
     if (delta.input + delta.output + delta.cacheRead + delta.cacheWrite > 0) {
-      found.set(id, { provider: item.provider, model: item.model, totals: delta });
+      found.set(id, { provider: item.provider, model, totals: delta });
     }
   }
   return found;
@@ -9999,14 +10033,14 @@ function codexSession(buffer, before, repos) {
     else if (value.type === "event_msg" && payload.type === "token_count" && isRecord2(payload.info) && isRecord2(payload.info.total_token_usage)) {
       const total = payload.info.total_token_usage;
       const cached = num(total.cached_input_tokens);
-      const now = { input: Math.max(0, num(total.input_tokens) - cached), output: num(total.output_tokens), cacheRead: cached, cacheWrite: 0, requests: 0 };
+      const now = { input: Math.max(0, num(total.input_tokens) - cached), output: num(total.output_tokens), cacheRead: cached, cacheWrite: 0, cacheWrite1h: 0, requests: 0 };
       if (before(start, value)) base = now;
       else if (now.input !== last.input || now.output !== last.output || now.cacheRead !== last.cacheRead) requests += 1;
       last = now;
     }
   }
   if (cwd === void 0 || !repos.some((repo) => samePath(repo, cwd))) return void 0;
-  const totals = { input: Math.max(0, last.input - base.input), output: Math.max(0, last.output - base.output), cacheRead: Math.max(0, last.cacheRead - base.cacheRead), cacheWrite: 0, requests };
+  const totals = { input: Math.max(0, last.input - base.input), output: Math.max(0, last.output - base.output), cacheRead: Math.max(0, last.cacheRead - base.cacheRead), cacheWrite: 0, cacheWrite1h: 0, requests };
   return { provider: PRICING_PROVIDER.codex, model: model ?? "unknown", totals };
 }
 function samePath(repo, cwd) {
@@ -10038,7 +10072,7 @@ function cursorStopEvents(buffer, before) {
     found.set(id, {
       provider: inferred.provider,
       model: inferred.model,
-      totals: { input, output, cacheRead, cacheWrite, requests: 1 },
+      totals: { input, output, cacheRead, cacheWrite, cacheWrite1h: 0, requests: 1 },
       firstPartyCursor: inferred.firstPartyCursor
     });
   }
@@ -10091,7 +10125,7 @@ function geminiChatEvents(file, buffer, before, tmpRoot, repos) {
     found.set(id, {
       provider: PRICING_PROVIDER.gemini,
       model: rawModel,
-      totals: { input, output, cacheRead, cacheWrite: 0, requests: 1 }
+      totals: { input, output, cacheRead, cacheWrite: 0, cacheWrite1h: 0, requests: 1 }
     });
   }
   return found;
@@ -10162,7 +10196,7 @@ function agyTranscriptEvents(file, buffer, before, brainRoot, repos, history) {
     found.set(id, {
       provider: agyProvider(rawModel),
       model: rawModel,
-      totals: { input, output, cacheRead, cacheWrite: 0, requests: 1 }
+      totals: { input, output, cacheRead, cacheWrite: 0, cacheWrite1h: 0, requests: 1 }
     });
   }
   return found;
@@ -10198,14 +10232,18 @@ function readAgentLog(reader, file, from) {
   }
   const merged = /* @__PURE__ */ new Map();
   for (const item of found) {
-    const { input, output, cacheRead, cacheWrite, requests } = item.totals;
+    const { input, output, cacheRead, cacheWrite, cacheWrite1h, requests } = item.totals;
     if (input + output + cacheRead + cacheWrite === 0) continue;
     const name = `${item.provider}/${item.model}`;
     const sum = merged.get(name);
+    const write1h = (sum?.usage.cacheWrite1h ?? 0) + cacheWrite1h;
     merged.set(name, {
       provider: item.provider,
       model: item.model,
-      usage: sum ? { input: sum.usage.input + input, output: sum.usage.output + output, cacheRead: sum.usage.cacheRead + cacheRead, cacheWrite: sum.usage.cacheWrite + cacheWrite, requests: sum.usage.requests + requests } : { input, output, cacheRead, cacheWrite, requests }
+      usage: {
+        ...sum ? { input: sum.usage.input + input, output: sum.usage.output + output, cacheRead: sum.usage.cacheRead + cacheRead, cacheWrite: sum.usage.cacheWrite + cacheWrite, requests: sum.usage.requests + requests } : { input, output, cacheRead, cacheWrite, requests },
+        ...write1h > 0 ? { cacheWrite1h: write1h } : {}
+      }
     });
   }
   return { calls: [...merged.values()].map((call) => ({ ...call, usage: { ...call.usage, requests: Math.max(1, call.usage.requests) } })), end };
@@ -10284,13 +10322,18 @@ function createAgentMeter(agent, options) {
             output: Math.max(0, found.totals.output - before.output),
             cacheRead: Math.max(0, found.totals.cacheRead - before.cacheRead),
             cacheWrite: Math.max(0, found.totals.cacheWrite - before.cacheWrite),
+            cacheWrite1h: Math.max(0, found.totals.cacheWrite1h - before.cacheWrite1h),
             requests: Math.max(0, found.totals.requests - before.requests)
           };
           reported.set(key, found.totals);
           if (delta.input + delta.output + delta.cacheRead + delta.cacheWrite === 0) continue;
           const name = `${found.provider}/${found.model}${found.firstPartyCursor ? ":1p" : ""}`;
           const sum = merged.get(name);
-          const usage2 = sum ? { input: sum.usage.input + delta.input, output: sum.usage.output + delta.output, cacheRead: sum.usage.cacheRead + delta.cacheRead, cacheWrite: sum.usage.cacheWrite + delta.cacheWrite, requests: sum.usage.requests + delta.requests } : { input: delta.input, output: delta.output, cacheRead: delta.cacheRead, cacheWrite: delta.cacheWrite, requests: delta.requests };
+          const write1h = (sum?.usage.cacheWrite1h ?? 0) + delta.cacheWrite1h;
+          const usage2 = {
+            ...sum ? { input: sum.usage.input + delta.input, output: sum.usage.output + delta.output, cacheRead: sum.usage.cacheRead + delta.cacheRead, cacheWrite: sum.usage.cacheWrite + delta.cacheWrite, requests: sum.usage.requests + delta.requests } : { input: delta.input, output: delta.output, cacheRead: delta.cacheRead, cacheWrite: delta.cacheWrite, requests: delta.requests },
+            ...write1h > 0 ? { cacheWrite1h: write1h } : {}
+          };
           merged.set(name, { provider: found.provider, model: found.model, usage: usage2, ...found.firstPartyCursor ? { firstPartyCursor: true } : {} });
         }
         return [...merged.values()].map((call) => ({ ...call, usage: { ...call.usage, requests: Math.max(1, call.usage.requests) } }));
@@ -10393,9 +10436,12 @@ function recordPiUsage(ctx, input) {
     }
     seen.add(id);
     const provider = typeof entry.provider === "string" ? entry.provider : input.model?.provider ?? "pi";
-    const model = typeof entry.model === "string" ? entry.model : input.model?.id ?? "unknown";
+    const named = typeof entry.model === "string" ? entry.model : input.model?.id ?? "unknown";
     const listed = count(entry.usage.cost?.total);
     const usage2 = { input: count(entry.usage.input), output: count(entry.usage.output), cacheRead: count(entry.usage.cacheRead), cacheWrite: count(entry.usage.cacheWrite), requests: 1, ...listed !== null ? { listPriceUsd: listed } : {} };
+    const write1h = count(entry.usage.cacheWrite1h);
+    if (write1h) usage2.cacheWrite1h = write1h;
+    const model = tierModelId(provider, named, { promptTokens: (usage2.input ?? 0) + (usage2.cacheRead ?? 0) + (usage2.cacheWrite ?? 0) });
     out.push(
       record(
         ctx,
@@ -12026,9 +12072,13 @@ function usageOfMessage(message) {
     cacheWrite: finiteNonNeg(raw.cacheWrite),
     requests: 1
   };
+  const write1h = finiteNonNeg(raw.cacheWrite1h);
+  if (write1h) usage2.cacheWrite1h = write1h;
   const listed = raw.cost?.total;
   if (typeof listed === "number" && Number.isFinite(listed) && listed >= 0) usage2.listPriceUsd = listed;
-  return { provider: String(message.provider ?? ""), model: String(message.model ?? ""), usage: usage2 };
+  const provider = String(message.provider ?? "");
+  const promptTokens = (usage2.input ?? 0) + (usage2.cacheRead ?? 0) + (usage2.cacheWrite ?? 0);
+  return { provider, model: tierModelId(provider, String(message.model ?? ""), { promptTokens }), usage: usage2 };
 }
 
 // src/herdr/session-file.ts
@@ -17879,8 +17929,8 @@ function idleCheck(session, sessionId, transcriptPath) {
   const idleSince = new Date(ended).toISOString();
   if (readJson(warnedFile)?.idleSince === idleSince) return void 0;
   writeJson(warnedFile, { idleSince, at: at.toISOString() });
-  const row = note.model ? priceFor(config.pricing, "anthropic", note.model, at) : void 0;
-  const rate = row ? row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd : void 0;
+  const row = note.model ? priceFor(config.pricing, "anthropic", tierModelId("anthropic", note.model, { promptTokens: note.contextTokens }), at) : void 0;
+  const rate = row ? row.cacheWrite1hPerMillionUsd ?? row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd : void 0;
   const cost2 = rate === void 0 ? "" : ` (\u2248$${(note.contextTokens * rate / 1e6).toFixed(2)} at ${note.model} rates)`;
   if (action === "block") {
     return {

@@ -1,4 +1,5 @@
 import { DEFAULT_UNKNOWN_CALL_USD, estimateUsd, isBuiltinPriceRow, priceFor, type PricingRow } from "../config.js";
+import { isTierModelId } from "../pricing-defaults.js";
 import type { CostRecord, Phase, TokenUsage } from "../domain.js";
 
 export interface UsageInput {
@@ -33,6 +34,7 @@ export function buildCostRecord(input: UsageInput, pricing: PricingRow[], at: Da
     outputTokens: input.usage.output,
     cacheReadTokens: input.usage.cacheRead,
     cacheWriteTokens: input.usage.cacheWrite,
+    ...(input.usage.cacheWrite1h ? { cacheWrite1hTokens: input.usage.cacheWrite1h } : {}),
     actualUsd,
     ...(typeof input.usage.listPriceUsd === "number" && Number.isFinite(input.usage.listPriceUsd) ? { listPriceUsd: input.usage.listPriceUsd } : {}),
     usageKnown: actualUsd !== null,
@@ -122,17 +124,22 @@ function estimateUnknownMicro(record: CostRecord, pricing: PricingRow[]): number
   const rows = pricing.filter(
     (row) =>
       row.provider === record.provider &&
+      // A tier row prices only calls ledgered under its own id, so it is not every unknown model's worst case.
+      !(isTierModelId(row.model) && row.model !== record.model) &&
       !(isBuiltinPriceRow(row) && row.inputPerMillionUsd === 0 && row.outputPerMillionUsd === 0 && (row.cacheReadPerMillionUsd ?? 0) === 0 && (row.cacheWritePerMillionUsd ?? 0) === 0),
   );
   if (rows.length === 0) return listed;
   let worst = 0;
+  const write1h = Math.min(record.cacheWrite1hTokens ?? 0, record.cacheWriteTokens ?? 0);
   for (const row of rows) {
+    const writeRate = row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd;
     const usd =
       ((record.inputTokens ?? 0) * row.inputPerMillionUsd +
         (record.outputTokens ?? 0) * row.outputPerMillionUsd +
         // As in estimateUsd: a row without cache rates bills cache tokens at the input rate, never free.
         (record.cacheReadTokens ?? 0) * (row.cacheReadPerMillionUsd ?? row.inputPerMillionUsd) +
-        (record.cacheWriteTokens ?? 0) * (row.cacheWritePerMillionUsd ?? row.inputPerMillionUsd)) /
+        ((record.cacheWriteTokens ?? 0) - write1h) * writeRate +
+        write1h * (row.cacheWrite1hPerMillionUsd ?? writeRate)) /
       MICRO;
     worst = Math.max(worst, toMicro(usd));
   }
