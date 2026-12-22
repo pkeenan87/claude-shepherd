@@ -18,6 +18,7 @@ The spec is saved. Break the work into tickets, then call plan_tickets.
 - List "files" for every file the ticket will touch (ownership hints; overlapping tickets are serialized).
 - id is a two-digit ordinal ("01"). blockedBy lists ids of tickets that must finish first. No cycles. Every ticket needs at least one acceptance criterion.
 - difficulty (low, medium or high) picks the model that builds the ticket: low = mechanical or small and well specified; medium = typical feature work; high = cross-cutting, tricky logic, concurrency, or a large blast radius. Rate a ticket high when it touches auth, secrets, untrusted input, or egress; the difficulty picks the implementer. Set it on every ticket. A failed ticket is retried on the next stronger model.
+- Prefer focused checks that cover the ticket. Leave broader checks to branch review when that review runs them and the repo rules allow it.
 - checks is optional: command lines /build runs in the repo root after the ticket, one command per entry with plain space-separated arguments. There is no shell: no &&, |, ;, redirects, quotes, $VARS or globs (use two entries instead of &&). Destructive commands are refused. Verification steps that are not a command belong in implementation.`;
 
 /** One difficulty whose model is a local model with a known context window (`routing.localLimits`). */
@@ -36,6 +37,7 @@ ${limits.map((item) => `- ${item.difficulty} tickets are built by ${item.model},
 A local model follows instructions literally and explores little. For those tickets write implementation as numbered steps that name the file and the exact function, type or test to change, and repeat any spec detail the ticket needs.`;
 
 export interface TicketPromptInput {
+  configuredChecks?: boolean;
   ticket: { id: string; title: string; whatToBuild: string; implementation?: string; acceptanceCriteria: string[]; files?: string[]; checks?: string[] };
   /** Saved spec text (summary and decisions). */
   spec?: string;
@@ -69,7 +71,7 @@ export function ticketPrompt(input: TicketPromptInput): string {
     ...ticket.acceptanceCriteria.map((item) => `- [ ] ${item}`),
   ];
   if (ticket.files?.length) parts.push("", "## Files (ownership hints)", "", ...ticket.files.map((file) => `- ${file}`));
-  if (ticket.checks?.length) parts.push("", "## Checks to run", "", ...ticket.checks.map((check) => `- ${check}`));
+  if (ticket.checks?.length) parts.push("", "## Checks Shepherd runs after your turn", "", ...ticket.checks.map((check) => `- ${check}`));
   if (input.spec) parts.push("", "## Spec (technical plan and decisions)", "", clip(input.spec, TICKET_PROMPT_LIMITS.spec));
   if (input.blockers.length) {
     parts.push("", "## Completed blocking tickets (already on the branch)", "");
@@ -82,7 +84,10 @@ export function ticketPrompt(input: TicketPromptInput): string {
     "",
     "## Instructions",
     "",
-    "Implement only this ticket and keep changes scoped. Write or adjust tests for the acceptance criteria and run the checks.",
+    "Implement only this ticket and keep changes scoped.",
+    ticket.checks?.length || input.configuredChecks
+      ? "Shepherd runs the checks after your turn. Avoid duplicating them unless needed for debugging or required by repo rules."
+      : "No automatic checks are configured. Run the tests for the acceptance criteria.",
     'Finish with a summary that lists each acceptance criterion as "- [x]" (met) or "- [ ]" (not met), then the files you changed.',
   );
   return parts.join("\n");

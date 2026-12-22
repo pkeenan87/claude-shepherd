@@ -419,6 +419,7 @@ describe("/build failures", () => {
     const d = fakeDriver(t.cwd, () => d.write("f.txt"));
     expect((await t.run(d.driver)).ok).toBe(true);
     expect(t.progress.join("\n")).not.toContain("checks passed");
+    expect(d.sends[0]!.text).toContain("No automatic checks are configured");
     expect(t.progress.some((line) => line.includes("nothing verified it"))).toBe(true);
     expect(t.load().ticketRuns!["01"]!.unverified).toBe("no checks");
     expect(t.reports.at(-1)).toMatch(/\| unverified [0-9a-f]{7} \(no checks\) \|/);
@@ -436,6 +437,12 @@ describe("/build failures", () => {
     const d = fakeDriver(t.cwd, (send) => d.write(`f${send.ticket}.txt`));
     expect((await t.run(d.driver)).ok).toBe(true);
     expect(ran).toEqual(["npm ci", "npx vitest run a", "npm test"]);
+    expect(d.sends[0]!.text).toContain("## Checks Shepherd runs after your turn");
+    expect(t.progress.filter((line) => line.endsWith(": running"))).toEqual([
+      "Ticket 01 check setup: install: running",
+      "Ticket 01 check npx vitest run a: running",
+      "Ticket 02 check unit: running",
+    ]);
   });
 });
 

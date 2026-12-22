@@ -17,10 +17,11 @@ import { modelText, type TicketModel } from "../agents.js";
 import { fromMicroUsd, toMicroUsd } from "../config.js";
 import type { Ticket, TaskState } from "../domain.js";
 import { redact } from "../redact.js";
-import { messageOf, openTab, tabName, type Tab } from "../runner/tab.js";
+import { launchTab, messageOf, tabName, type Tab } from "../runner/tab.js";
 import { herdrSpace } from "../runner/ticket.js";
 import { budgetState } from "./budget.js";
 import { excludedPaths, type WorkflowContext } from "./context.js";
+import { formatDuration } from "./format.js";
 import { displayName } from "./tasks.js";
 import { agentProgram, piProgram, type Program } from "./tab-program.js";
 
@@ -45,6 +46,8 @@ export interface TabReviewInput<T> {
   round: number;
   /** Optional warm tab from round 1 of this ticket; if kept open on failure, returned on `TabAsked.warmTab`. */
   warmTab?: WarmReviewTab;
+  /** Unprompted reviewer launched during checks. */
+  prewarm?: Promise<ReviewerLaunch | undefined>;
   /** Whether to keep the tab open for a round-2 follow-up if the parsed review fails the ticket. */
   keepWarm?: (parsed: T) => boolean;
   /** Follow-up prompt used when reusing an already-open warm tab on round 2. */
@@ -67,6 +70,50 @@ export interface TabAsked<T> {
 
 const fingerprint = (diff: string) => createHash("sha256").update(diff).digest("hex");
 
+export type ReviewerLaunch = Awaited<ReturnType<typeof launchReviewer>>;
+
+/** Start the process only. Readiness, trust prompts and the review itself wait for passing checks. */
+export async function launchReviewer(ctx: WorkflowContext, input: Pick<TabReviewInput<unknown>, "state" | "ticket" | "model" | "round" | "progress">, space: string | undefined, at: number) {
+  const { state, ticket, model, round, progress } = input;
+  const label = modelText(model);
+  const taskDir = ctx.store.taskDir(state.taskId);
+  const ledger = { job: "ticket review", tier: "review", phase: state.phase, taskId: state.taskId, ticketId: ticket.id };
+  // The agent's log is snapshotted when its program is made, before the tab opens.
+  const program =
+    model.kind === "agent"
+      ? agentProgram(ctx, model, ledger)
+      : piProgram(ctx, model, { ...ledger, sessionDir: path.join(taskDir, "sessions", `review-${ticket.id}-${at}`), label: `review-${ticket.id}` });
+  const name = tabName(displayName(state), `r${ticket.id}`, round, at);
+  progress(`opening ${label} in a herdr sub-agent`);
+  const opening = ctx.now().getTime();
+  const launched = await launchTab({
+    ...ctx.herdrTimings,
+    ...(program.readyTimeoutMs ? { readyTimeoutMs: program.readyTimeoutMs } : {}),
+    turnTimeoutMs: ctx.herdrTimings?.turnTimeoutMs ?? Math.max(ctx.config.review.timeoutMs, MIN_REVIEW_MS),
+    client: ctx.herdr!,
+    ...(space ? { space } : {}),
+    cwd: ctx.git.repoRoot,
+    argv: program.argv,
+    ...(program.trust ? { trust: program.trust } : {}),
+    ...(program.silentHint ? { silentHint: program.silentHint } : {}),
+    name,
+    labels: { "shepherd.ticket-review": ticket.id },
+    progress,
+    blockedNotice: `The review of ticket ${ticket.id} (${label}) is waiting for you in herdr sub-agent ${name} (agents list)`,
+  });
+  let claimed = false;
+  return {
+    program, opening,
+    ready() {
+      claimed = true;
+      return launched.ready();
+    },
+    async discard() {
+      if (!claimed) await launched.close();
+    },
+  };
+}
+
 export async function askInTab<T>(ctx: WorkflowContext, input: TabReviewInput<T>): Promise<TabAsked<T>> {
   const { state, ticket, model, progress } = input;
   const label = modelText(model);
@@ -77,9 +124,8 @@ export async function askInTab<T>(ctx: WorkflowContext, input: TabReviewInput<T>
     return { costUsd: cost, error };
   };
   try {
+    const started = ctx.now().getTime();
     if (budgetState(ctx, state.taskId).status === "hard") return await failed("the task or daily budget is exhausted");
-    const where = await herdrSpace(ctx.herdr, ctx.config.build.visibleTabs);
-    if ("problem" in where) return await failed(`${label} reviews in a herdr sub-agent; run from a terminal inside herdr (${where.problem})`);
     if (model.kind === "pi" && !ctx.ticketModePath) return await failed(`${label} is a Pi model and this install does not know where the ticket-mode extension is`);
     const at = ctx.now().getTime();
     const taskDir = ctx.store.taskDir(state.taskId);
@@ -87,11 +133,13 @@ export async function askInTab<T>(ctx: WorkflowContext, input: TabReviewInput<T>
     mkdirSync(reports, { recursive: true });
     const outFile = path.resolve(reports, `ticket-review-${ticket.id}-${at}.json`);
     if (existsSync(outFile)) unlinkSync(outFile);
-    const ledger = { job: "ticket review", tier: "review", phase: state.phase, taskId: state.taskId, ticketId: ticket.id };
     const exclude = excludedPaths(ctx);
-    const headBefore = await ctx.git.head().catch(() => undefined);
-    const branchBefore = await ctx.git.currentBranch().catch(() => undefined);
-    const before = fingerprint(await ctx.git.workingDiff("HEAD", exclude));
+    const [headBefore, branchBefore, before, prewarm] = await Promise.all([
+      ctx.git.head().catch(() => undefined),
+      ctx.git.currentBranch().catch(() => undefined),
+      ctx.git.workingDiff("HEAD", exclude).then(fingerprint),
+      input.prewarm,
+    ]);
     const reusing = input.warmTab && input.warmTab.modelKey === label ? input.warmTab : undefined;
     if (input.warmTab && !reusing) await input.warmTab.tab.close().catch(() => undefined);
     let program: Program;
@@ -100,28 +148,16 @@ export async function askInTab<T>(ctx: WorkflowContext, input: TabReviewInput<T>
       program = reusing.program;
       progress(`reusing warm ${label} sub-agent (${tab.name}) for round ${input.round}`);
     } else {
-      // The agent's log is snapshotted when its program is made, before the tab opens.
-      program =
-        model.kind === "agent"
-          ? agentProgram(ctx, model, ledger)
-          : piProgram(ctx, model, { ...ledger, sessionDir: path.join(taskDir, "sessions", `review-${ticket.id}-${at}`), label: `review-${ticket.id}` });
-      const name = tabName(displayName(state), `r${ticket.id}`, input.round, at);
-      progress(`opening ${label} in a herdr sub-agent`);
-      tab = await openTab({
-        ...ctx.herdrTimings,
-        ...(program.readyTimeoutMs ? { readyTimeoutMs: program.readyTimeoutMs } : {}),
-        turnTimeoutMs: ctx.herdrTimings?.turnTimeoutMs ?? Math.max(ctx.config.review.timeoutMs, MIN_REVIEW_MS),
-        client: ctx.herdr!,
-        ...(where.space ? { space: where.space } : {}),
-        cwd: ctx.git.repoRoot,
-        argv: program.argv,
-        ...(program.trust ? { trust: program.trust } : {}),
-        ...(program.silentHint ? { silentHint: program.silentHint } : {}),
-        name,
-        labels: { "shepherd.ticket-review": ticket.id },
-        progress,
-        blockedNotice: `The review of ticket ${ticket.id} (${label}) is waiting for you in herdr sub-agent ${name} (agents list)`,
-      });
+      const where = prewarm ? {} : await herdrSpace(ctx.herdr, ctx.config.build.visibleTabs);
+      if ("problem" in where) return await failed(`${label} reviews in a herdr sub-agent; run from a terminal inside herdr (${where.problem})`);
+      const launched = prewarm ?? await launchReviewer(ctx, input, where.space, at);
+      program = launched.program;
+      tab = await launched.ready();
+      const ready = ctx.now().getTime();
+      const timing = prewarm
+        ? `prewarmed · ready ${formatDuration(ready - started)} after checks`
+        : `ready · preparation ${formatDuration(launched.opening - started)} · startup ${formatDuration(ready - launched.opening)}`;
+      progress(`${label} ${timing}`);
     }
     const opened = tab;
     let failure: string | undefined;
