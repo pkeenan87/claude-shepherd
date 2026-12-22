@@ -67,6 +67,8 @@ import {
 const REFRESH_MS = 8000;
 const AGENT_POLL_MS = 2000;
 const NO_RING = "#00000000"; // the focus border takes its place, so focusing never moves anything
+const ICON_DIR = "mods/shepherd-config/icons";
+const UNKNOWN_COST_TIP = "Includes an estimate for calls of unknown cost";
 const REMOTE_CLI_TTL_MS = 60000;
 const MODEL_KEYS = ["low", "medium", "high", "review"];
 const MODEL_ROWS = [...MODEL_KEYS, "advisor"];
@@ -1034,8 +1036,14 @@ export default class ShepherdConfig extends View {
 
   // ---- reusable UI primitives
 
+  icon(name, size, color) {
+    const src = name.includes("/") ? name : `${ICON_DIR}/${name}.svg`;
+    return svg(src).size(size).flex_none().text_color(color);
+  }
+
   // Button from gpui-base is unstyled, and gives the tab stop, the disabled state and Enter/Space as an on_click.
   button(id, label, t, { selected, disabled, accent, onClick, tooltip, ariaLabel, icon }) {
+    const color = disabled ? t.dim : accent ? (t.accent_foreground ?? t.foreground) : selected ? t.foreground : t.muted;
     return Button.new(id)
       .disabled(!!disabled)
       .accessibility_label(ariaLabel ?? tooltip ?? label)
@@ -1051,12 +1059,33 @@ export default class ShepherdConfig extends View {
       .text_size(11)
       .flex_none()
       .bg(accent ? t.accent : selected ? t.selected : t.raised)
-      .text_color(disabled ? t.dim : accent ? (t.accent_foreground ?? t.foreground) : selected ? t.foreground : t.muted)
+      .text_color(color)
       .focus((s) => s.border_color(t.foreground))
       .when(!!tooltip, (el) => el.tooltip(tooltip))
       .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(accent ? t.accent : t.hover)).on_click(onClick))
-      .when(!!icon, (el) => el.child(svg(icon).size(12)))
+      .when(!!icon, (el) => el.child(this.icon(icon, 12, color)))
       .child(label);
+  }
+
+  iconButton(id, name, t, { selected, disabled, dimmed, accent, onClick, tooltip, ariaLabel, size = 12 }) {
+    const color = disabled || dimmed ? t.dim : accent ? (t.accent_foreground ?? t.foreground) : selected ? t.foreground : t.muted;
+    return Button.new(id)
+      .disabled(!!disabled)
+      .accessibility_label(ariaLabel ?? tooltip ?? name)
+      .flex()
+      .items_center()
+      .justify_center()
+      .p(4)
+      .rounded(4)
+      .border(1)
+      .border_color(NO_RING)
+      .flex_none()
+      .bg(accent ? t.accent : selected ? t.selected : t.raised)
+      .text_color(color)
+      .focus((s) => s.border_color(t.foreground))
+      .when(!!tooltip, (el) => el.tooltip(tooltip))
+      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(accent ? t.accent : t.hover)).on_click(onClick))
+      .child(this.icon(name, size, color));
   }
 
   input(name, t, busy) {
@@ -1170,7 +1199,7 @@ export default class ShepherdConfig extends View {
           }),
       )
       .child(div().flex_1().min_w(0).truncate().child(displayLabel))
-      .child(div().text_size(9).text_color(t.dim).child(open ? "▴" : "▾"));
+      .child(this.icon(open ? "chevron-up" : "chevron-down", 12, t.dim));
 
     // Exact height: sum per-row heights + 2px gaps between rows + 8px vertical padding + 2px borders, capped at 280px.
     const rowsHeight = items.reduce((sum, item) => sum + (item.sub ? 38 : 26), 0) + Math.max(0, items.length - 1) * 2;
@@ -1186,7 +1215,7 @@ export default class ShepherdConfig extends View {
       .gap(2)
       .children(
         items.length === 0
-          ? [div().px(6).py(4).text_size(11).text_color(t.dim).child("No options")]
+          ? [div().px(6).py(4).text_size(11).text_color(t.muted).child("No options")]
           : items.map((item, idx) => {
               const active = item.value === currentValue;
               const hi = idx === this.highlightIdx;
@@ -1213,10 +1242,10 @@ export default class ShepherdConfig extends View {
                   .flex_1()
                   .min_w(0)
                   .child(div().truncate().text_size(11).text_color(t.foreground).child(item.label))
-                  .when(!!item.sub, (el) => el.child(div().truncate().text_size(10).text_color(t.dim).child(item.sub))),
+                  .when(!!item.sub, (el) => el.child(div().truncate().text_size(10).text_color(t.muted).child(item.sub))),
               );
               if (item.badge) {
-                row.child(div().px(4).py(1).rounded(3).bg(t.raised).text_size(9).text_color(item.badgeColor ?? t.dim).child(item.badge));
+                row.child(div().px(4).py(1).rounded(3).bg(t.raised).text_size(9).text_color(item.badgeColor ?? t.muted).child(item.badge));
               }
               return row;
             }),
@@ -1314,10 +1343,16 @@ export default class ShepherdConfig extends View {
           .focus((s) => s.border_color(t.foreground))
           .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.toggle(id, cx))
-          .child(div().w(10).text_size(10).text_color(t.dim).child(open ? "▾" : "▸"))
+          .child(this.icon(open ? "chevron-down" : "chevron-right", 12, t.dim))
           .child(div().font_semibold().text_size(12).child(title))
           .child(div().flex_1())
-          .child(div().text_size(11).text_color(summary.color ?? t.dim).child(summary.text ?? "")),
+          .child(
+            div()
+              .text_size(11)
+              .text_color(summary.color ?? t.muted)
+              .when(!!summary.tooltip, (el) => el.tooltip(summary.tooltip))
+              .child(summary.text ?? ""),
+          ),
       )
       .when(open, (el) => el.child(v_flex().gap(8).px(10).pb(10).child(body())));
   }
@@ -1345,12 +1380,12 @@ export default class ShepherdConfig extends View {
         h_flex()
           .gap(6)
           .items_center()
-          .child(div().text_size(10).font_semibold().text_color(t.dim).child(waiting ? `${waiting} waiting for you` : `Agents (${active.length})`)),
+          .child(div().text_size(10).font_semibold().text_color(t.muted).child(waiting ? `${waiting} waiting for you` : `Agents (${active.length})`)),
       )
       .children(
         active.map((term) => {
           const st = term.status ?? "working";
-          const color = st === "blocked" ? t.blocked : st === "done" ? t.done : st === "working" ? t.working : t.dim;
+          const color = st === "blocked" ? t.blocked : st === "done" ? t.done : st === "working" ? t.working : t.muted;
           const dot = div().size(7).rounded(4).bg(color);
           const label = term.labels?.["shepherd.ticket"]
             ? `ticket ${term.labels["shepherd.ticket"]}`
@@ -1454,7 +1489,11 @@ export default class ShepherdConfig extends View {
       onClick: (_e, cx) => this.runShepherdAction("cleanup", ["cleanup", "--dry-run"], cx, { peek: true }),
     });
 
-    const ctxPill = formatCtxPill(d.sessionContext);
+    const ctx = d.sessionContext;
+    const ctxPill = formatCtxPill(ctx);
+    const ctxTip = ctxPill
+      ? `${ctx.contextTokens.toLocaleString("en-US")} tokens in the last session; prompt cache is ${ctx.warm ? "warm" : "cold"}${typeof ctx.idleMinutes === "number" && ctx.idleMinutes > 0 ? ` (${ctx.idleMinutes}m idle)` : ""}`
+      : "";
     const note = this.noteLine("cockpit", t);
     return v_flex()
       .id("cockpit-bar")
@@ -1473,12 +1512,14 @@ export default class ShepherdConfig extends View {
           .when(!!ctxPill, (el) =>
             el.child(
               div()
+                .id("ctx-pill")
                 .px(5)
                 .py(1)
                 .rounded(4)
                 .bg(t.raised)
                 .text_size(10)
-                .text_color(d.sessionContext.warm ? t.done : t.working)
+                .text_color(ctx.warm ? t.done : t.working)
+                .tooltip(ctxTip)
                 .child(ctxPill),
             ),
           ),
@@ -1532,7 +1573,14 @@ export default class ShepherdConfig extends View {
                 }),
               ),
           )
-          .child(div().text_size(10).text_color(t.dim).child(this.ticketsOpen ? "▾ tickets" : "▸ tickets")),
+          .child(
+            h_flex()
+              .gap(3)
+              .items_center()
+              .flex_none()
+              .child(this.icon(this.ticketsOpen ? "chevron-down" : "chevron-right", 12, t.dim))
+              .child(div().text_size(10).text_color(t.muted).child("tickets")),
+          ),
       );
   }
 
@@ -1568,7 +1616,7 @@ export default class ShepherdConfig extends View {
                   div()
                     .truncate()
                     .text_size(10)
-                    .text_color(t.dim)
+                    .text_color(t.muted)
                     .child(`${tk.difficulty}${tk.model ? ` · ${tk.model}` : ""}${tk.review && tk.review !== "-" ? ` · rev ${tk.review}` : ""}`),
                 ),
             )
@@ -1639,7 +1687,7 @@ export default class ShepherdConfig extends View {
       const localItems = d.local.models.map((m) => ({ value: m.id, label: m.id, sub: `${ctxText(m.contextWindow)} context` }));
       editor =
         ids.length === 0
-          ? div().text_size(11).text_color(t.dim).child("No local models yet: add one under Local model (runs via Pi worker).")
+          ? div().text_size(11).text_color(t.muted).child("No local models yet: add one under Local model (runs via Pi worker).")
           : v_flex()
               .gap(3)
               .child(
@@ -1648,7 +1696,7 @@ export default class ShepherdConfig extends View {
                   onSelect: (id, cx) => this.saveModel(key, "local", { localId: id }, cx, true),
                 }),
               )
-              .child(div().text_size(10).text_color(t.dim).child("Runs via Pi worker against your local server."));
+              .child(div().text_size(10).text_color(t.muted).child("Runs via Pi worker against your local server."));
     } else {
       const selectedAgent = row.kind === "agent" ? row.agent : "";
       const supportsModelFlag = !selectedAgent || (d.agentsWithModelFlag ?? []).includes(selectedAgent);
@@ -1686,6 +1734,10 @@ export default class ShepherdConfig extends View {
                 this.button(`bill-${key}`, billing === "subscription" ? "Sub ($0)" : "API", t, {
                   selected: billing === "subscription",
                   disabled: this.busy.has(`billing:${selectedAgent}`),
+                  tooltip:
+                    billing === "subscription"
+                      ? "Billed as subscription ($0). Click for API token billing"
+                      : "Billed per API token. Click for subscription ($0)",
                   onClick: (_e, cx) => this.toggleAgentBilling(selectedAgent, cx),
                 }),
               ),
@@ -1722,9 +1774,8 @@ export default class ShepherdConfig extends View {
                     ),
                 )
                 .child(
-                  this.button(`ref-am-${key}`, this.busy.has("catalog") ? "…" : "↻", t, {
-                    ariaLabel: "Refresh model list",
-                    selected: false,
+                  this.iconButton(`ref-am-${key}`, "refresh", t, {
+                    tooltip: "Refresh the model list",
                     disabled: this.busy.has("catalog"),
                     onClick: (_e, cx) => this.loadCatalog(cx, true),
                   }),
@@ -1733,7 +1784,7 @@ export default class ShepherdConfig extends View {
             .child(this.input(`am:${key}`, t, busy)),
         )
         .when(!supportsModelFlag, (el) =>
-          el.child(div().text_size(10).text_color(t.dim).child(`${selectedAgent} does not accept a model flag.`)),
+          el.child(div().text_size(10).text_color(t.muted).child(`${selectedAgent} does not accept a model flag.`)),
         );
     }
 
@@ -1765,11 +1816,11 @@ export default class ShepherdConfig extends View {
           )
           .child(div().flex_1())
           .when(row.source !== "default", (el) =>
-            el.child(div().text_size(10).text_color(row.source === "project" ? t.working : t.dim).child(row.source)),
+            el.child(div().text_size(10).text_color(row.source === "project" ? t.working : t.muted).child(row.source)),
           ),
       )
       .child(editor)
-      .when(unsaved, (el) => el.child(div().text_size(11).text_color(t.dim).child(`Saved: ${row.value}. Choose ${what} to change it.`)))
+      .when(unsaved, (el) => el.child(div().text_size(11).text_color(t.muted).child(`Saved: ${row.value}. Choose ${what} to change it.`)))
       .when(!!row.problem, (el) => el.child(div().text_size(11).text_color(t.blocked).child(row.problem)))
       .child(this.noteLine(`m:${key}`, t));
   }
@@ -1787,7 +1838,7 @@ export default class ShepherdConfig extends View {
         h_flex()
           .gap(4)
           .items_center()
-          .child(div().text_size(10).text_color(t.dim).child("MULTI-MODEL /REVIEW PANEL"))
+          .child(div().text_size(10).text_color(t.muted).child("MULTI-MODEL /REVIEW PANEL"))
           .child(div().flex_1())
           .children(
             REVIEWER_PRESETS.map((p, idx) =>
@@ -1802,7 +1853,7 @@ export default class ShepherdConfig extends View {
       .child(
         div()
           .text_size(11)
-          .text_color(t.dim)
+          .text_color(t.muted)
           .child(
             current.length === 0
               ? "/review uses the review model above. Add reviewers to run several in parallel. A preset replaces the list."
@@ -1824,12 +1875,11 @@ export default class ShepherdConfig extends View {
                 .flex_1()
                 .min_w(0)
                 .child(div().truncate().text_size(11).child(rev.name ? `${rev.name} (${rev.model})` : rev.model))
-                .when(!!rev.focus, (e) => e.child(div().truncate().text_size(10).text_color(t.dim).child(rev.focus))),
+                .when(!!rev.focus, (e) => e.child(div().truncate().text_size(10).text_color(t.muted).child(rev.focus))),
             )
             .child(
-              this.button(`rev-rm-${idx}`, "✕", t, {
-                ariaLabel: `Remove reviewer ${rev.name ?? rev.model}`,
-                selected: false,
+              this.iconButton(`rev-rm-${idx}`, "x", t, {
+                tooltip: `Remove ${rev.name ?? rev.model}`,
                 disabled: busy,
                 onClick: (_e, cx) => {
                   const next = reviewerEntries(current.filter((_, i) => i !== idx));
@@ -1884,9 +1934,8 @@ export default class ShepherdConfig extends View {
             )
             .when(!!agent, (row) =>
               row.child(
-                this.button("rev-ref", this.busy.has("catalog") ? "…" : "↻", t, {
-                  ariaLabel: "Refresh model list",
-                  selected: false,
+                this.iconButton("rev-ref", "refresh", t, {
+                  tooltip: "Refresh the model list",
                   disabled: this.busy.has("catalog"),
                   onClick: (_e, cx) => this.loadCatalog(cx, true),
                 }),
@@ -1916,7 +1965,7 @@ export default class ShepherdConfig extends View {
       .border_t(1)
       .border_color(t.border)
       .child(this.modelRow("advisor", t))
-      .when(!row.set, (el) => el.child(div().text_size(11).text_color(t.dim).child("Not set: second opinions follow the review model.")))
+      .when(!row.set, (el) => el.child(div().text_size(11).text_color(t.muted).child("Not set: second opinions follow the review model.")))
       .when(row.shadowedByProject, (el) =>
         el.child(div().text_size(11).text_color(t.working).child("This project's config sets advisor: it replaces the whole section, so changes here are saved to your user file but do not apply in this project.")),
       )
@@ -1953,7 +2002,7 @@ export default class ShepherdConfig extends View {
   localStatus(t) {
     const x = this.detected;
     if (this.busy.has("detect")) return { text: "checking…", color: t.muted };
-    if (!x) return { text: "not checked", color: t.dim };
+    if (!x) return { text: "not checked", color: t.muted };
     if (x.ok === false) return { text: "invalid URL", color: t.blocked };
     if (x.reachable) return { text: `reachable · ${x.models.length} served`, color: t.done };
     return { text: "unreachable", color: t.blocked };
@@ -1993,19 +2042,19 @@ export default class ShepherdConfig extends View {
           ),
       )
       .when(!!this.detected && this.detected.ok === false, (el) => el.child(div().text_size(11).text_color(t.blocked).child(this.detected.error)))
-      .when(!!x && !x.reachable, (el) => el.child(div().text_size(11).text_color(t.dim).child(x.error)))
+      .when(!!x && !x.reachable, (el) => el.child(div().text_size(11).text_color(t.muted).child(x.error)))
       .when(served.length > 0, (el) =>
         el.child(
           v_flex()
             .gap(3)
-            .child(div().text_size(10).text_color(t.dim).child("SERVED"))
+            .child(div().text_size(10).text_color(t.muted).child("SERVED"))
             .children(served.map((m) => this.servedRow(m, t, busy)))
             .when(needCtx, (e) =>
               e.child(
                 h_flex()
                   .gap(6)
                   .items_center()
-                  .child(div().text_size(11).text_color(t.dim).child("context for Add"))
+                  .child(div().text_size(11).text_color(t.muted).child("context for Add"))
                   .child(
                     this.numberInput("ctx", t, false, (dir, cx) => {
                       const cur = positive(this.text("ctx")) ?? 8192;
@@ -2021,7 +2070,7 @@ export default class ShepherdConfig extends View {
         el.child(
           v_flex()
             .gap(3)
-            .child(div().text_size(10).text_color(t.dim).child("IN CONFIG"))
+            .child(div().text_size(10).text_color(t.muted).child("IN CONFIG"))
             .children(
               d.local.models.map((m) =>
                 h_flex()
@@ -2030,7 +2079,7 @@ export default class ShepherdConfig extends View {
                   .items_center()
                   .child(div().flex_1().min_w(0).truncate().text_size(12).child(m.id))
                   .child(div().text_size(11).text_color(t.muted).child(ctxText(m.contextWindow)))
-                  .child(this.button(`rm-${m.id}`, "✕", t, { ariaLabel: `Remove ${m.id}`, selected: false, disabled: busy, onClick: (_e, cx) => this.removeLocal(m.id, cx) })),
+                  .child(this.iconButton(`rm-${m.id}`, "x", t, { tooltip: `Remove ${m.id}`, disabled: busy, onClick: (_e, cx) => this.removeLocal(m.id, cx) })),
               ),
             ),
         ),
@@ -2079,11 +2128,17 @@ export default class ShepherdConfig extends View {
           .gap(6)
           .items_center()
           .child(div().w(8).text_size(10).text_color(t.accent).child(p.active ? "●" : ""))
-          .child(div().flex_1().min_w(0).truncate().font_semibold().text_size(12).text_color(p.closed ? t.dim : t.foreground).child(p.name))
-          .child(div().text_size(11).text_color(t.muted).child(p.unknown > 0 ? `${fmtUsd(p.spendUsd)}+?` : fmtUsd(p.spendUsd))),
+          .child(div().flex_1().min_w(0).truncate().font_semibold().text_size(12).text_color(p.closed ? t.muted : t.foreground).child(p.name))
+          .child(
+            div()
+              .text_size(11)
+              .text_color(t.muted)
+              .when(p.unknown > 0, (el) => el.tooltip(UNKNOWN_COST_TIP))
+              .child(p.unknown > 0 ? `${fmtUsd(p.spendUsd)}+?` : fmtUsd(p.spendUsd)),
+          ),
       )
       .child(div().pl(14).truncate().text_size(11).text_color(t.muted).child(p.state))
-      .child(div().pl(14).truncate().text_size(11).text_color(t.dim).child(`${ticketsText(p)}${p.branch ? ` · ${p.branch}` : ""}${wt ? " · wt" : ""}`))
+      .child(div().pl(14).truncate().text_size(11).text_color(t.muted).child(`${ticketsText(p)}${p.branch ? ` · ${p.branch}` : ""}${wt ? " · wt" : ""}`))
       .when(!p.closed, (el) =>
         el.child(
           h_flex()
@@ -2107,7 +2162,7 @@ export default class ShepherdConfig extends View {
 
   plansBody(t) {
     const plans = this.data.plans;
-    if (plans.length === 0) return div().text_size(11).text_color(t.dim).child("No plans in this project. /shepherd:plan starts one.");
+    if (plans.length === 0) return div().text_size(11).text_color(t.muted).child("No plans in this project. /shepherd:plan starts one.");
     return v_flex().children(plans.map((p) => this.planRow(p, t)));
   }
 
@@ -2122,7 +2177,13 @@ export default class ShepherdConfig extends View {
         h_flex()
           .gap(6)
           .child(div().flex_1().min_w(0).truncate().text_size(12).child(label))
-          .child(div().text_size(12).text_color(status === "ok" ? t.foreground : color).child(`${fmtUsd(spend)}${unknown > 0 ? "+?" : ""} / ${fmtUsd(limit)}${equivNote}`)),
+          .child(
+            div()
+              .text_size(12)
+              .text_color(status === "ok" ? t.foreground : color)
+              .when(unknown > 0, (el) => el.tooltip(UNKNOWN_COST_TIP))
+              .child(`${fmtUsd(spend)}${unknown > 0 ? "+?" : ""} / ${fmtUsd(limit)}${equivNote}`),
+          ),
       )
       .child(div().h(4).rounded(2).bg(t.raised).child(div().h(4).rounded(2).bg(color).w(`${Math.round(ratio(spend, limit) * 100)}%`)));
   }
@@ -2138,19 +2199,19 @@ export default class ShepherdConfig extends View {
       .gap(8)
       .child(this.meter("Today (all repos)", c.today.spendUsd, c.today.limitUsd, c.today.status, t, c.today.unknown, c.today.apiEquivalentUsd))
       .when(!!c.plan, (el) => el.child(this.meter(`Plan ${c.plan.name}`, c.plan.spendUsd, c.plan.limitUsd, c.plan.status, t, c.plan.unknown, c.plan.apiEquivalentUsd)))
-      .when(!c.plan, (el) => el.child(div().text_size(11).text_color(t.dim).child("No active plan.")))
+      .when(!c.plan, (el) => el.child(div().text_size(11).text_color(t.muted).child("No active plan.")))
       .child(
         h_flex()
           .gap(4)
           .items_center()
-          .child(div().text_size(10).text_color(t.dim).child("SPEND BY MODEL"))
+          .child(div().text_size(10).text_color(t.muted).child("SPEND BY MODEL"))
           .child(div().flex_1())
           .child(this.button("scope-today", "Today", t, { selected: scope === c.today, disabled: false, onClick: (_e, cx) => { this.scope = "today"; cx.notify(); } }))
           .child(this.button("scope-plan", "Plan", t, { selected: scope === c.plan, disabled: !c.plan, onClick: (_e, cx) => { this.scope = "plan"; cx.notify(); } })),
       )
       .child(
         scope.byModel.length === 0
-          ? div().text_size(11).text_color(t.dim).child("Nothing spent yet.")
+          ? div().text_size(11).text_color(t.muted).child("Nothing spent yet.")
           : v_flex()
               .gap(2)
               .children(
@@ -2158,7 +2219,13 @@ export default class ShepherdConfig extends View {
                   h_flex()
                     .gap(6)
                     .child(div().flex_1().min_w(0).truncate().text_size(11).child(r.name))
-                    .child(div().text_size(11).text_color(t.muted).child(`${fmtUsd(r.spendUsd)}${r.unknown > 0 ? `+? (${r.unknown})` : ""}`)),
+                    .child(
+                      div()
+                        .text_size(11)
+                        .text_color(t.muted)
+                        .when(r.unknown > 0, (el) => el.tooltip(UNKNOWN_COST_TIP))
+                        .child(`${fmtUsd(r.spendUsd)}${r.unknown > 0 ? `+? (${r.unknown})` : ""}`),
+                    ),
                 ),
               ),
       )
@@ -2184,7 +2251,7 @@ export default class ShepherdConfig extends View {
           .pt(6)
           .border_t(1)
           .border_color(t.border)
-          .child(div().text_size(10).text_color(t.dim).child("BUDGETS & CACHE HOOK"))
+          .child(div().text_size(10).text_color(t.muted).child("BUDGETS & CACHE HOOK"))
           .when(d.budgets.shadowedByProject, (el) =>
             el.child(div().text_size(11).text_color(t.working).child("This project's config sets budgets: it replaces the whole section, so changes here do not apply in this project.")),
           )
@@ -2253,7 +2320,7 @@ export default class ShepherdConfig extends View {
 
     const d = this.data;
     const c = d.costs;
-    const tone = (status) => (status === "hard" ? t.blocked : status === "soft" ? t.working : t.dim);
+    const tone = (status) => (status === "hard" ? t.blocked : status === "soft" ? t.working : t.muted);
     const usd = (scope) => `${fmtUsd(scope.spendUsd)}${scope.unknown > 0 ? "+?" : ""}`;
     const open = d.plans.filter((p) => !p.closed).length;
     const current = d.plans.find((p) => p.active && !p.closed);
@@ -2264,6 +2331,7 @@ export default class ShepherdConfig extends View {
       costs: {
         text: `${c.plan ? `plan ${usd(c.plan)} · ` : ""}today ${usd(c.today)}`,
         color: tone(c.plan?.status === "hard" || c.today.status === "hard" ? "hard" : c.plan?.status === "soft" || c.today.status === "soft" ? "soft" : "ok"),
+        tooltip: (c.plan?.unknown ?? 0) > 0 || (c.today.unknown ?? 0) > 0 ? UNKNOWN_COST_TIP : undefined,
       },
     };
 
@@ -2274,7 +2342,7 @@ export default class ShepherdConfig extends View {
       .items_center()
       .border_b(1)
       .border_color(t.border)
-      .when(!current, (el) => el.child(div().text_size(11).text_color(t.dim).child("No active plan. /shepherd:plan starts one.")))
+      .when(!current, (el) => el.child(div().text_size(11).text_color(t.muted).child("No active plan. /shepherd:plan starts one.")))
       .when(!!current, (el) =>
         el
           .child(
@@ -2285,7 +2353,13 @@ export default class ShepherdConfig extends View {
               .child(div().truncate().text_size(11).text_color(t.muted).child(current.state)),
           )
           .when(!!c.plan, (e) =>
-            e.child(div().text_size(12).text_color(c.plan.status === "ok" ? t.foreground : tone(c.plan.status)).child(`${usd(c.plan)} / ${fmtUsd(c.plan.limitUsd)}`)),
+            e.child(
+              div()
+                .text_size(12)
+                .text_color(c.plan.status === "ok" ? t.foreground : tone(c.plan.status))
+                .when(c.plan.unknown > 0, (el) => el.tooltip(UNKNOWN_COST_TIP))
+                .child(`${usd(c.plan)} / ${fmtUsd(c.plan.limitUsd)}`),
+            ),
           ),
       );
 
@@ -2312,8 +2386,8 @@ export default class ShepherdConfig extends View {
           .border_b(1)
           .border_color(t.border)
           .child(div().font_semibold().text_size(13).child("shepherd"))
-          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(headerTitle))
-          .child(this.button("refresh", this.loading ? "…" : "↻", t, { ariaLabel: "Refresh", selected: false, disabled: false, onClick: (_e, cx) => this.refresh(cx) })),
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(headerTitle))
+          .child(this.iconButton("refresh", "refresh", t, { tooltip: "Refresh", disabled: false, dimmed: this.loading, onClick: (_e, cx) => this.refresh(cx) })),
       )
       .child(planBar)
       .when(!!subStrip, (el) => el.child(subStrip))
