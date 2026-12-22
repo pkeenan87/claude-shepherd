@@ -12,6 +12,9 @@ type Helpers = {
   ratio(spend: number, limit: number): number;
   ctxText(n: number): string;
   ticketsText(plan: { ticketsDone: number; ticketsTotal: number; ticketsFailed: number }): string;
+  durationText(ms: unknown): string;
+  ticketStatusText(status: string, live?: boolean): string;
+  ticketMeta(tk: Record<string, unknown>, live?: boolean): string;
   parseResult(r: { stdout: string; stderr: string; code: number }): Record<string, unknown>;
   setArgv(root: string, key: string, value: string, sha?: string): string[];
   numberText(n: unknown): string;
@@ -104,6 +107,43 @@ describe("panel helpers", () => {
     expect([h.ratio(5, 20), h.ratio(30, 20), h.ratio(0, 20), h.ratio(5, 0)]).toEqual([0.25, 1, 0, 0]);
     expect(h.ticketsText({ ticketsDone: 1, ticketsTotal: 3, ticketsFailed: 0 })).toBe("1/3 tickets");
     expect(h.ticketsText({ ticketsDone: 1, ticketsTotal: 3, ticketsFailed: 2 })).toBe("1/3 tickets, 2 failed");
+  });
+
+  it("formats ticket durations, statuses and meta lines", () => {
+    expect([
+      h.durationText(undefined),
+      h.durationText(null),
+      h.durationText(NaN),
+      h.durationText(-500),
+      h.durationText(0),
+      h.durationText(45_000),
+      h.durationText(59_500),
+      h.durationText(240_000),
+      h.durationText(3_590_000),
+      h.durationText(3_600_000),
+      h.durationText(3_900_000),
+    ]).toEqual(["", "", "", "", "0s", "45s", "1m", "4m", "1h", "1h", "1h 5m"]);
+
+    expect(h.ticketStatusText("done", false)).toBe("done");
+    expect(h.ticketStatusText("failed", true)).toBe("failed");
+    expect(h.ticketStatusText("pending", true)).toBe("pending");
+    expect(h.ticketStatusText("in-progress", true)).toBe("running");
+    expect(h.ticketStatusText("in-progress", false)).toBe("stopped");
+    expect(h.ticketStatusText("in-progress")).toBe("stopped");
+
+    expect(h.ticketMeta({ status: "failed", elapsedMs: 240_000, costUsd: 1.18 })).toBe("failed · 4m · $1.18");
+    expect(h.ticketMeta({ status: "pending" })).toBe("pending");
+    expect(h.ticketMeta({ status: "done", elapsedMs: 45_000, costUsd: 0.42 })).toBe("done · 45s · $0.42");
+    expect(h.ticketMeta({ status: "done", elapsedMs: 3_900_000, costUsd: null })).toBe("done · 1h 5m · cost unknown");
+    expect(h.ticketMeta({ status: "done", costUsd: null, notMetered: true })).toBe("done · cost unknown");
+    expect(h.ticketMeta({ status: "done", elapsedMs: 60_000, costUsd: 0, notMetered: true })).toBe("done · 1m · subscription");
+    expect(h.ticketMeta({ status: "done", costUsd: 0.5, notMetered: true })).toBe("done · $0.50");
+    expect(h.ticketMeta({ status: "done", elapsedMs: 12_000, costUsd: 0 })).toBe("done · 12s · $0");
+    expect(h.ticketMeta({ status: "in-progress", costUsd: 0 }, true)).toBe("running");
+    expect(h.ticketMeta({ status: "in-progress", costUsd: 0 }, false)).toBe("stopped");
+    expect(h.ticketMeta({ status: "in-progress", elapsedMs: 120_000, costUsd: 0.4 }, true)).toBe("running · 2m · $0.40");
+    expect(h.ticketMeta({ status: "in-progress", elapsedMs: 120_000, costUsd: 0.4 }, false)).toBe("stopped · 2m · $0.40");
+    expect(h.ticketMeta({ status: "in-progress", costUsd: null }, true)).toBe("running · cost unknown");
   });
 
   it("reads the CLI's answer, or says what it printed instead", () => {

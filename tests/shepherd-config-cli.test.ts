@@ -405,6 +405,23 @@ describe("shepherd-config CLI", () => {
       expect(r.plans[2]).toMatchObject({ closed: true });
     });
 
+    it("returns the full stored run.error in activeTickets without truncating at 200 characters", async () => {
+      const tail = "DIAGNOSTIC_BEYOND_200: expected 'stopped' to equal 'running'";
+      const longError = `${"x".repeat(220)} — ${tail}`;
+      await store.update("task-alpha", "long error", (current) => ({
+        ...current,
+        ticketRuns: {
+          ...current.ticketRuns,
+          t2: { ...current.ticketRuns!.t2!, error: longError },
+        },
+      }));
+      const r = show(project) as Doc;
+      const failed = r.activeTickets.find((t: Doc) => t.id === "t2");
+      expect(failed.error).toBe(longError);
+      expect(failed.error.length).toBeGreaterThan(200);
+      expect(failed.error).toContain(tail);
+    });
+
     it("plan-approve approves a draft plan and build-pause pauses an implementing build without a live claim", async () => {
       await store.create(
         task("draft", {

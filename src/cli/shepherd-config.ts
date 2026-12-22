@@ -303,7 +303,7 @@ function activeTicketViews(task: TaskState | undefined): Json[] {
       ...(run ? { costUsd: run.costUsd, ...(run.notMetered ? { notMetered: true } : {}) } : {}),
       ...(run?.elapsedMs !== undefined ? { elapsedMs: run.elapsedMs } : {}),
       ...(run?.commit ? { commit: run.commit.slice(0, 7) } : {}),
-      ...(run?.error ? { error: run.error.slice(0, 200) } : {}),
+      ...(run?.error ? { error: run.error } : {}),
     };
   });
 }

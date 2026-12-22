@@ -367,3 +367,135 @@ describe("icons, tooltips and readable text", () => {
     }
   });
 });
+
+describe("ticket rows and pinned bar", () => {
+  function panelWithTickets(activeTickets: Record<string, unknown>[], flags: Record<string, unknown> = {}) {
+    const panel = makePanel();
+    panel.ticketsOpen = true;
+    panel.data = {
+      ...panel.data,
+      ...flags,
+      activeTickets,
+    };
+    return panel;
+  }
+
+  it("shows failed status, meta, wrapping error text, commit on done rows, and title tooltips", () => {
+    const errTail = "DIAGNOSTIC_TAIL: expected 'running' to equal 'stopped' on line 42 of tests/panel.test.ts";
+    const errText = `vitest check failed: ${"detail ".repeat(30)}${errTail}`;
+    expect(errText.length).toBeGreaterThan(200);
+    const panel = panelWithTickets([
+      {
+        id: "01",
+        title: "Add icons and tooltips to controls",
+        difficulty: "low",
+        model: "agent:claude/sonnet",
+        review: "ok",
+        status: "done",
+        elapsedMs: 45_000,
+        costUsd: 0.5,
+        commit: "abc1234",
+      },
+      {
+        id: "02",
+        title: "Ticket rows say their status and why they failed",
+        difficulty: "medium",
+        model: "agent:codex/gpt-6",
+        review: "-",
+        status: "failed",
+        elapsedMs: 240_000,
+        costUsd: 1.18,
+        error: errText,
+      },
+    ]);
+    const tree = panel.render(cx());
+
+    const doneRow = byId(tree, "tk-01");
+    expect(collectTexts(doneRow)).toContain("done · 45s · $0.50");
+    expect(collectTexts(doneRow)).toContain("low · agent:claude/sonnet · rev ok · abc1234");
+    const doneTitle = findAll(doneRow, (n) => n.kids.includes("Add icons and tooltips to controls"))[0];
+    expect(doneTitle.calls.tooltip).toEqual(["Add icons and tooltips to controls"]);
+
+    const failedRow = byId(tree, "tk-02");
+    expect(collectTexts(failedRow)).toContain("failed · 4m · $1.18");
+    const errNode = findAll(failedRow, (n) => n.kids.includes(errText))[0];
+    expect(errNode).toBeTruthy();
+    expect(errNode.calls.text_color).toEqual([THEME.blocked]);
+    expect(errNode.calls.truncate).toBeUndefined();
+    const failedTitle = findAll(failedRow, (n) => n.kids.includes("Ticket rows say their status and why they failed"))[0];
+    expect(failedTitle.calls.tooltip).toEqual(["Ticket rows say their status and why they failed"]);
+  });
+
+  it("says running during a live build, stopped otherwise, and never shows $0 for in-progress or unknown cost", () => {
+    const tickets = [
+      { id: "01", title: "In progress", difficulty: "medium", status: "in-progress", costUsd: 0 },
+      { id: "02", title: "Unknown cost", difficulty: "low", status: "done", elapsedMs: 90_000, costUsd: null },
+      { id: "03", title: "Subscription", difficulty: "low", status: "done", elapsedMs: 60_000, costUsd: 0, notMetered: true },
+    ];
+
+    const liveTree = panelWithTickets(tickets, { liveBuild: true, buildClaimRunning: false }).render(cx());
+    const claimTree = panelWithTickets(tickets, { liveBuild: false, buildClaimRunning: true }).render(cx());
+    const stoppedTree = panelWithTickets(tickets, { liveBuild: false, buildClaimRunning: false }).render(cx());
+
+    for (const tree of [liveTree, claimTree]) {
+      const texts = collectTexts(byId(tree, "tk-01"));
+      expect(texts).toContain("running");
+      expect(texts.join(" ")).not.toContain("$0");
+    }
+    const stoppedTexts = collectTexts(byId(stoppedTree, "tk-01"));
+    expect(stoppedTexts).toContain("stopped");
+    expect(stoppedTexts.join(" ")).not.toContain("$0");
+
+    const unknownTexts = collectTexts(byId(stoppedTree, "tk-02"));
+    expect(unknownTexts).toContain("done · 2m · cost unknown");
+    expect(unknownTexts.join(" ")).not.toContain("$0");
+
+    const subTexts = collectTexts(byId(stoppedTree, "tk-03"));
+    expect(subTexts).toContain("done · 1m · subscription");
+    expect(subTexts.join(" ")).not.toContain("$0");
+  });
+
+  it("draws pending markers as outlined rings in both rows and bar segments, and shows done/total/failed counts", () => {
+    const tickets = [
+      { id: "01", title: "Done one", difficulty: "low", status: "done", costUsd: 0.1 },
+      { id: "02", title: "Done two", difficulty: "low", status: "done", costUsd: 0.2 },
+      { id: "03", title: "Failed one", difficulty: "medium", status: "failed", costUsd: 0.3, error: "boom" },
+      { id: "04", title: "Pending one", difficulty: "low", status: "pending" },
+      { id: "05", title: "Pending two", difficulty: "high", status: "pending" },
+    ];
+    const tree = panelWithTickets(tickets).render(cx());
+
+    const bar = byId(tree, "ticket-bar-toggle");
+    expect(collectTexts(bar)).toContain("2/5 tickets, 1 failed");
+    expect(bar.calls.accessibility_label).toEqual(["Tickets, open, 2 of 5 done, 1 failed"]);
+
+    // Bar segments: 3 filled (done, done, failed) and 2 outlined pending rings (border 1, t.muted, no fill).
+    const segments = findAll(bar, (n) => n.calls.h?.[0] === 6 && n.calls.rounded?.[0] === 2);
+    expect(segments).toHaveLength(5);
+    expect(segments[0].calls.bg).toEqual([THEME.done]);
+    expect(segments[2].calls.bg).toEqual([THEME.blocked]);
+    for (const seg of [segments[3], segments[4]]) {
+      expect(seg.calls.bg).toBeUndefined();
+      expect(seg.calls.border).toEqual([1]);
+      expect(seg.calls.border_color).toEqual([THEME.muted]);
+    }
+
+    // Pending row marker: outlined ring on the t.raised row background.
+    const pendingRow = byId(tree, "tk-04");
+    const pendingDot = findAll(pendingRow, (n) => n.calls.size?.[0] === 6 && n.calls.rounded?.[0] === 3)[0];
+    expect(pendingDot).toBeTruthy();
+    expect(pendingDot.calls.bg).toBeUndefined();
+    expect(pendingDot.calls.border).toEqual([1]);
+    expect(pendingDot.calls.border_color).toEqual([THEME.muted]);
+    expect(collectTexts(pendingRow)).toContain("pending");
+
+    // Without failures, the bar omits ', N failed'.
+    const cleanTree = panelWithTickets([
+      { id: "01", title: "Done", difficulty: "low", status: "done", costUsd: 0.1 },
+      { id: "02", title: "Pending", difficulty: "low", status: "pending" },
+    ]).render(cx());
+    const cleanBar = byId(cleanTree, "ticket-bar-toggle");
+    expect(collectTexts(cleanBar)).toContain("1/2 tickets");
+    expect(cleanBar.calls.accessibility_label).toEqual(["Tickets, open, 1 of 2 done"]);
+  });
+});

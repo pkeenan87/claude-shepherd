@@ -152,6 +152,42 @@ export function ticketsText(plan) {
   return plan.ticketsDone + "/" + plan.ticketsTotal + " tickets" + failed;
 }
 
+// '45s', '4m', '1h 5m', '' when unknown.
+export function durationText(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec}s`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}m`;
+  const h = Math.floor(min / 60);
+  const rem = min % 60;
+  return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+}
+
+// 'done', 'failed', 'pending', and for in-progress 'running' while a build is live, else 'stopped'.
+export function ticketStatusText(status, live = false) {
+  if (status === "in-progress") return live ? "running" : "stopped";
+  return status || "pending";
+}
+
+// Status, elapsed time and cost for one expanded ticket row, e.g. 'failed · 4m · $1.18'.
+export function ticketMeta(tk, live = false) {
+  if (!tk) return "";
+  const status = ticketStatusText(tk.status, live);
+  const dur = durationText(tk.elapsedMs);
+  let cost = "";
+  if (tk.costUsd === null || (typeof tk.costUsd === "number" && !Number.isFinite(tk.costUsd))) {
+    cost = "cost unknown";
+  } else if (tk.notMetered && !tk.costUsd) {
+    cost = "subscription";
+  } else if (typeof tk.costUsd === "number") {
+    if (!(tk.status === "in-progress" && tk.costUsd === 0)) {
+      cost = fmtUsd(tk.costUsd);
+    }
+  }
+  return [status, dur, cost].filter(Boolean).join(" · ");
+}
+
 /** Filters Herdr `terminals()` to live shepherd sub-agents (carrying any `shepherd.*` label). */
 export function filterShepherdTerminals(list) {
   if (!Array.isArray(list)) return [];

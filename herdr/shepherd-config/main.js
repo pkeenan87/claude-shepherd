@@ -59,6 +59,7 @@ import {
   splitThinking,
   stripInTarget,
   targetKey,
+  ticketMeta,
   ticketsText,
   withThinking,
   writeStillLands,
@@ -1530,12 +1531,21 @@ export default class ShepherdConfig extends View {
   // ---- expandable interactive ticket progress board: the bar is pinned, the rows scroll with the sections
 
   ticketColor(status, t) {
-    return status === "done" ? t.done : status === "in-progress" ? t.working : status === "failed" ? t.blocked : t.raised;
+    return status === "done" ? t.done : status === "in-progress" ? t.working : status === "failed" ? t.blocked : null;
+  }
+
+  ticketMarker(status, t, segment = false) {
+    const color = this.ticketColor(status, t);
+    const el = segment ? div().flex_1().h(6).rounded(2) : div().size(6).rounded(3).flex_none();
+    return color ? el.bg(color) : el.border(1).border_color(t.muted);
   }
 
   ticketBar(t) {
     const tickets = this.data?.activeTickets ?? [];
     if (tickets.length === 0) return null;
+    const ticketsDone = tickets.filter((tk) => tk.status === "done").length;
+    const ticketsFailed = tickets.filter((tk) => tk.status === "failed").length;
+    const label = ticketsText({ ticketsDone, ticketsTotal: tickets.length, ticketsFailed });
     return v_flex()
       .id("ticket-board")
       .flex_none()
@@ -1545,7 +1555,7 @@ export default class ShepherdConfig extends View {
       .border_color(t.border)
       .child(
         Button.new("ticket-bar-toggle")
-          .accessibility_label(`Tickets, ${this.ticketsOpen ? "open" : "closed"}, ${tickets.filter((tk) => tk.status === "done").length} of ${tickets.length} done`)
+          .accessibility_label(`Tickets, ${this.ticketsOpen ? "open" : "closed"}, ${ticketsDone} of ${tickets.length} done${ticketsFailed > 0 ? `, ${ticketsFailed} failed` : ""}`)
           .flex()
           .flex_row()
           .gap(6)
@@ -1565,13 +1575,10 @@ export default class ShepherdConfig extends View {
           .child(
             h_flex()
               .flex_1()
+              .min_w(0)
               .gap(2)
               .h(6)
-              .children(
-                tickets.map((tk) => {
-                  return div().flex_1().h(6).rounded(2).bg(this.ticketColor(tk.status, t));
-                }),
-              ),
+              .children(tickets.map((tk) => this.ticketMarker(tk.status, t, true))),
           )
           .child(
             h_flex()
@@ -1579,7 +1586,7 @@ export default class ShepherdConfig extends View {
               .items_center()
               .flex_none()
               .child(this.icon(this.ticketsOpen ? "chevron-down" : "chevron-right", 12, t.dim))
-              .child(div().text_size(10).text_color(t.muted).child("tickets")),
+              .child(div().text_size(10).text_color(t.muted).child(label)),
           ),
       );
   }
@@ -1587,6 +1594,7 @@ export default class ShepherdConfig extends View {
   ticketRows(t) {
     const tickets = this.data?.activeTickets ?? [];
     if (!this.ticketsOpen || tickets.length === 0) return null;
+    const live = Boolean(this.data?.buildClaimRunning || this.data?.liveBuild);
     return v_flex()
       .id("ticket-rows")
       .flex_none()
@@ -1596,37 +1604,50 @@ export default class ShepherdConfig extends View {
       .border_b(1)
       .border_color(t.border)
       .children(
-        tickets.map((tk) =>
-          h_flex()
+        tickets.map((tk) => {
+          const meta = ticketMeta(tk, live);
+          const metaColor = tk.status === "failed" ? t.blocked : tk.status === "in-progress" && live ? t.working : t.muted;
+          const sub = [
+            tk.difficulty,
+            tk.model,
+            tk.review && tk.review !== "-" ? `rev ${tk.review}` : "",
+            tk.commit,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return v_flex()
             .id(`tk-${tk.id}`)
-            .gap(6)
-            .px(4)
-            .py(3)
+            .gap(2)
+            .px(6)
+            .py(4)
             .rounded(4)
             .bg(t.raised)
-            .items_center()
-            .child(div().size(6).rounded(3).bg(this.ticketColor(tk.status, t)))
-            .child(div().w(20).font_semibold().text_size(10).text_color(t.muted).child(tk.id))
             .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .child(div().truncate().text_size(11).child(tk.title))
+              h_flex()
+                .gap(6)
+                .items_center()
+                .child(this.ticketMarker(tk.status, t))
+                .child(div().w(20).flex_none().font_semibold().text_size(10).text_color(t.muted).child(tk.id))
                 .child(
                   div()
+                    .flex_1()
+                    .min_w(0)
                     .truncate()
-                    .text_size(10)
-                    .text_color(t.muted)
-                    .child(`${tk.difficulty}${tk.model ? ` · ${tk.model}` : ""}${tk.review && tk.review !== "-" ? ` · rev ${tk.review}` : ""}`),
+                    .text_size(11)
+                    .when(!!tk.title, (el) => el.tooltip(tk.title))
+                    .child(tk.title),
                 ),
             )
             .child(
-              div()
-                .text_size(10)
-                .text_color(tk.status === "failed" ? t.blocked : t.muted)
-                .child(tk.notMetered && !tk.costUsd ? "sub" : tk.costUsd !== undefined ? fmtUsd(tk.costUsd) : tk.status),
-            ),
-        ),
+              v_flex()
+                .pl(38)
+                .min_w(0)
+                .gap(1)
+                .child(div().text_size(10).text_color(metaColor).child(meta))
+                .when(!!sub, (el) => el.child(div().truncate().text_size(10).text_color(t.muted).child(sub)))
+                .when(!!tk.error, (el) => el.child(div().text_size(10).text_color(t.blocked).child(tk.error))),
+            );
+        }),
       );
   }
 
