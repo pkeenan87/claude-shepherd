@@ -3,40 +3,28 @@
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { byId, find } from "./panel-elements.js";
 
-const { element } = vi.hoisted(() => {
-  const element = (): any => {
-    const node: any = { calls: {}, kids: [] };
-    const proxy: any = new Proxy(node, {
-      get(_target, key: string) {
-        if (key === "calls" || key === "kids") return node[key];
-        return (...args: any[]) => {
-          if (key === "child") node.kids.push(args[0]);
-          else if (key === "children") node.kids.push(...args[0]);
-          else if (key === "when") {
-            if (args[0]) args[1](proxy);
-          } else node.calls[key] = args;
-          return proxy;
-        };
-      },
-    });
-    return proxy;
-  };
-  return { element };
+vi.mock("gpui-kit", async () => {
+  const { element } = await import("./panel-elements.js");
+  return { View: class {}, div: () => element(), svg: () => element(), image: () => element() };
 });
-
-vi.mock("gpui-kit", () => ({ View: class {}, div: element, svg: element, image: element }));
-vi.mock("gpui-base", () => ({
-  v_flex: element,
-  h_flex: element,
-  InputState: { new: element },
-  Input: { new: element },
-  NumberInput: { new: element },
-  Select: { new: element },
-  Popup: { new: element },
-  Scrollbar: { vertical: element },
-  ScrollHandle: { new: () => ({ scroll_to_item: vi.fn() }) },
-}));
+vi.mock("gpui-base", async () => {
+  const { element, buttonElement } = await import("./panel-elements.js");
+  const make = () => element();
+  return {
+    v_flex: make,
+    h_flex: make,
+    Button: { new: buttonElement },
+    InputState: { new: make },
+    Input: { new: make },
+    NumberInput: { new: make },
+    Select: { new: make },
+    Popup: { new: make },
+    Scrollbar: { vertical: make },
+    ScrollHandle: { new: () => ({ scroll_to_item: vi.fn() }) },
+  };
+});
 vi.mock("herdr", () => ({
   checking: () => true,
   exec: vi.fn(),
@@ -62,17 +50,6 @@ let Panel: any;
 beforeAll(async () => {
   Panel = (await import(pathToFileURL(path.join(__dirname, "..", "herdr", "shepherd-config", "main.js")).href)).default;
 });
-
-const find = (node: any, match: (n: any) => boolean): any => {
-  if (!node?.kids) return undefined;
-  if (match(node)) return node;
-  for (const kid of node.kids) {
-    const hit = find(kid, match);
-    if (hit) return hit;
-  }
-  return undefined;
-};
-const byId = (node: any, id: string) => find(node, (n) => n.calls.id?.[0] === id);
 
 function panelWith(tickets: number): any {
   const panel = new Panel();

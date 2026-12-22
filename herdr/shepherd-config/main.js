@@ -6,7 +6,7 @@
 // Everything is read and written through the shepherd-config CLI named in install.json.
 
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, NumberInput, Select, Popup, Scrollbar, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Button, InputState, Input, NumberInput, Select, Popup, Scrollbar, ScrollHandle } from "gpui-base";
 import {
   checking,
   exec,
@@ -66,6 +66,7 @@ import {
 
 const REFRESH_MS = 8000;
 const AGENT_POLL_MS = 2000;
+const NO_RING = "#00000000"; // the focus border takes its place, so focusing never moves anything
 const REMOTE_CLI_TTL_MS = 60000;
 const MODEL_KEYS = ["low", "medium", "high", "review"];
 const MODEL_ROWS = [...MODEL_KEYS, "advisor"];
@@ -1033,17 +1034,28 @@ export default class ShepherdConfig extends View {
 
   // ---- reusable UI primitives
 
-  button(id, label, t, { selected, disabled, accent, onClick }) {
-    return div()
-      .id(id)
-      .px(7)
-      .py(2)
+  // Button from gpui-base is unstyled, and gives the tab stop, the disabled state and Enter/Space as an on_click.
+  button(id, label, t, { selected, disabled, accent, onClick, tooltip, ariaLabel, icon }) {
+    return Button.new(id)
+      .disabled(!!disabled)
+      .accessibility_label(ariaLabel ?? tooltip ?? label)
+      .flex()
+      .items_center()
+      .justify_center()
+      .gap(4)
+      .px(6)
+      .py(1)
       .rounded(4)
+      .border(1)
+      .border_color(NO_RING)
       .text_size(11)
       .flex_none()
       .bg(accent ? t.accent : selected ? t.selected : t.raised)
       .text_color(disabled ? t.dim : accent ? (t.accent_foreground ?? t.foreground) : selected ? t.foreground : t.muted)
-      .when(!disabled, (el) => el.hover((s) => s.bg(accent ? t.accent : t.hover)).on_click(onClick))
+      .focus((s) => s.border_color(t.foreground))
+      .when(!!tooltip, (el) => el.tooltip(tooltip))
+      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(accent ? t.accent : t.hover)).on_click(onClick))
+      .when(!!icon, (el) => el.child(svg(icon).size(12)))
       .child(label);
   }
 
@@ -1140,6 +1152,7 @@ export default class ShepherdConfig extends View {
       .when(!disabled, (el) =>
         el
           .hover((s) => s.bg(t.hover))
+          .focus((s) => s.border_color(t.foreground))
           .on_mouse_down("left", () => {
             // If on_mouse_down_out just closed this exact dropdown on this press, consume the follow-up click so it stays closed.
             if (this.outClosedId === id) {
@@ -1287,12 +1300,18 @@ export default class ShepherdConfig extends View {
       .border_b(1)
       .border_color(t.border)
       .child(
-        h_flex()
-          .id(`sec-head-${id}`)
+        Button.new(`sec-head-${id}`)
+          .accessibility_label(`${title}, ${open ? "open" : "closed"}${summary.text ? `, ${summary.text}` : ""}`)
+          .flex()
+          .flex_row()
           .gap(6)
-          .px(10)
-          .py(7)
+          .px(9)
+          .py(6)
           .items_center()
+          .border(1)
+          .border_color(NO_RING)
+          .cursor_pointer()
+          .focus((s) => s.border_color(t.foreground))
           .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.toggle(id, cx))
           .child(div().w(10).text_size(10).text_color(t.dim).child(open ? "▾" : "▸"))
@@ -1484,10 +1503,17 @@ export default class ShepherdConfig extends View {
       .border_b(1)
       .border_color(t.border)
       .child(
-        h_flex()
-          .id("ticket-bar-toggle")
+        Button.new("ticket-bar-toggle")
+          .accessibility_label(`Tickets, ${this.ticketsOpen ? "open" : "closed"}, ${tickets.filter((tk) => tk.status === "done").length} of ${tickets.length} done`)
+          .flex()
+          .flex_row()
           .gap(6)
           .items_center()
+          .rounded(4)
+          .border(1)
+          .border_color(NO_RING)
+          .cursor_pointer()
+          .focus((s) => s.border_color(t.foreground))
           .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => {
             this.ticketsOpen = !this.ticketsOpen;
@@ -1697,6 +1723,7 @@ export default class ShepherdConfig extends View {
                 )
                 .child(
                   this.button(`ref-am-${key}`, this.busy.has("catalog") ? "…" : "↻", t, {
+                    ariaLabel: "Refresh model list",
                     selected: false,
                     disabled: this.busy.has("catalog"),
                     onClick: (_e, cx) => this.loadCatalog(cx, true),
@@ -1801,6 +1828,7 @@ export default class ShepherdConfig extends View {
             )
             .child(
               this.button(`rev-rm-${idx}`, "✕", t, {
+                ariaLabel: `Remove reviewer ${rev.name ?? rev.model}`,
                 selected: false,
                 disabled: busy,
                 onClick: (_e, cx) => {
@@ -1857,6 +1885,7 @@ export default class ShepherdConfig extends View {
             .when(!!agent, (row) =>
               row.child(
                 this.button("rev-ref", this.busy.has("catalog") ? "…" : "↻", t, {
+                  ariaLabel: "Refresh model list",
                   selected: false,
                   disabled: this.busy.has("catalog"),
                   onClick: (_e, cx) => this.loadCatalog(cx, true),
@@ -2001,7 +2030,7 @@ export default class ShepherdConfig extends View {
                   .items_center()
                   .child(div().flex_1().min_w(0).truncate().text_size(12).child(m.id))
                   .child(div().text_size(11).text_color(t.muted).child(ctxText(m.contextWindow)))
-                  .child(this.button(`rm-${m.id}`, "✕", t, { selected: false, disabled: busy, onClick: (_e, cx) => this.removeLocal(m.id, cx) })),
+                  .child(this.button(`rm-${m.id}`, "✕", t, { ariaLabel: `Remove ${m.id}`, selected: false, disabled: busy, onClick: (_e, cx) => this.removeLocal(m.id, cx) })),
               ),
             ),
         ),
@@ -2284,7 +2313,7 @@ export default class ShepherdConfig extends View {
           .border_color(t.border)
           .child(div().font_semibold().text_size(13).child("shepherd"))
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(headerTitle))
-          .child(this.button("refresh", this.loading ? "…" : "↻", t, { selected: false, disabled: false, onClick: (_e, cx) => this.refresh(cx) })),
+          .child(this.button("refresh", this.loading ? "…" : "↻", t, { ariaLabel: "Refresh", selected: false, disabled: false, onClick: (_e, cx) => this.refresh(cx) })),
       )
       .child(planBar)
       .when(!!subStrip, (el) => el.child(subStrip))
