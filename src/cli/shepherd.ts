@@ -18,6 +18,7 @@ import { redact } from "../redact.js";
 import { formatIdle, formatTokens } from "../orchestrator/format.js";
 import { Workflow } from "../orchestrator/service.js";
 import { dailyRecordsOf, pruneOldSessions, readJson, registerRepo, registeredRepos, sessionFile, shepherdHome, writeJson } from "../shepherd-home.js";
+import { contextInfo, latestRepoNote, type SessionContext, type SessionNote } from "../session-notes.js";
 import { tierModelId } from "../pricing-defaults.js";
 import { TaskStore, atomicWrite } from "../storage/store.js";
 import { guardHits, type GuardHit } from "./bash-guard.js";
@@ -238,39 +239,12 @@ function taskBadge(task: TaskState): { badge: string; done: number; total: numbe
   return { badge, done: doneCount, total, failed, ...(current ? { current } : {}) };
 }
 
-/** Context & prompt-cache warmth for the current (or latest) session note, if available and recent. */
-function sessionContextInfo(shepherd: string, config: WorkflowConfig, now: Date, sessionId?: string): { contextTokens: number; warm: boolean; idleMinutes: number; model?: string } | undefined {
-  let note: Partial<SessionNote> | undefined;
-  if (sessionId) {
-    note = readJson<Partial<SessionNote>>(sessionFile(shepherd, sessionId));
-  } else {
-    try {
-      let bestTime = -1;
-      for (const name of readdirSync(path.join(shepherd, "sessions"))) {
-        if (!name.endsWith(".json") || name.endsWith(".pending.json") || name.endsWith(".compact.json")) continue;
-        const candidate = readJson<Partial<SessionNote>>(path.join(shepherd, "sessions", name));
-        const t = candidate?.lastTurnEnd ? Date.parse(candidate.lastTurnEnd) : NaN;
-        if (Number.isFinite(t) && t > bestTime) {
-          bestTime = t;
-          note = candidate;
-        }
-      }
-    } catch {
-      return undefined;
-    }
-  }
-  if (!note || typeof note.contextTokens !== "number" || note.contextTokens <= 0 || !note.lastTurnEnd) return undefined;
-  const ended = Date.parse(note.lastTurnEnd);
-  if (!Number.isFinite(ended)) return undefined;
-  const idleMs = Math.max(0, now.getTime() - ended);
-  if (idleMs > 24 * 60 * 60_000) return undefined;
-  const thresholdMs = Math.max(1, config.budgets.idleWarnMinutes || 5) * 60_000;
-  return {
-    contextTokens: note.contextTokens,
-    warm: idleMs < thresholdMs,
-    idleMinutes: Math.round(idleMs / 60_000),
-    ...(note.model ? { model: note.model } : {}),
-  };
+/** Context & prompt-cache warmth for the current (or latest repo) session note, if available and recent. */
+function sessionContextInfo(session: Session, sessionId?: string): SessionContext | undefined {
+  const note = sessionId
+    ? readJson<Partial<SessionNote>>(sessionFile(session.shepherd, sessionId))
+    : latestRepoNote(session.shepherd, { commonRoot: session.commonRoot, root: session.root });
+  return contextInfo(note, session.config, session.now());
 }
 
 async function statusCommand(rest: string[], io: CliIo, options: CliOptions): Promise<number> {
@@ -290,7 +264,7 @@ async function statusCommand(rest: string[], io: CliIo, options: CliOptions): Pr
     const { status, state } = budgetOf(session, task);
     const { taskUsd, dailyUsd } = session.config.budgets;
     const info = task ? taskBadge(task) : undefined;
-    const ctxInfo = sessionContextInfo(session.shepherd, session.config, session.now(), meta.sessionId);
+    const ctxInfo = sessionContextInfo(session, meta.sessionId);
     const budgetFlag = status === "hard" ? " ⛔" : status === "soft" ? " ⚠" : "";
     const wtTag = session.isWorktree ? " · wt" : "";
     const ctxText = ctxInfo ? ` · ctx ${formatTokens(ctxInfo.contextTokens)} ${ctxInfo.warm ? "warm" : "cold"}` : "";
@@ -351,15 +325,6 @@ interface HookInput {
   prompt?: string;
   tool_name?: string;
   tool_input?: { command?: string };
-}
-
-interface SessionNote {
-  lastTurnEnd: string;
-  contextTokens: number;
-  model?: string;
-  /** Recorded so a `shepherd cost` run mid-turn can tell this session's log from outside use. */
-  transcriptPath: string;
-  sessionId: string;
 }
 
 /** The sessions the hooks have seen (`sessions/<id>.json`), for labelling their logs. */
@@ -441,7 +406,7 @@ async function runHook(kind: string, input: HookInput, session: Session): Promis
     pruneOldSessions(shepherd, now());
     if (sessionId && input.transcript_path) {
       const last = lastAssistant(input.transcript_path);
-      if (last) writeJson(sessionFile(shepherd, sessionId), { lastTurnEnd: now().toISOString(), contextTokens: last.contextTokens, ...(last.model ? { model: last.model } : {}), transcriptPath: input.transcript_path, sessionId } satisfies SessionNote);
+      if (last) writeJson(sessionFile(shepherd, sessionId), { lastTurnEnd: now().toISOString(), contextTokens: last.contextTokens, ...(last.model ? { model: last.model } : {}), transcriptPath: input.transcript_path, sessionId, repo: session.commonRoot } satisfies SessionNote);
     }
     return undefined;
   }
@@ -533,7 +498,7 @@ async function runHook(kind: string, input: HookInput, session: Session): Promis
     if (!prompt || prompt.startsWith("/")) return undefined;
     await sweep();
     // A session's first prompt: remember its transcript for `shepherd cost` (the idle check waits for a Stop's note).
-    if (sessionId && input.transcript_path && !existsSync(sessionFile(shepherd, sessionId))) writeJson(sessionFile(shepherd, sessionId), { transcriptPath: input.transcript_path, sessionId });
+    if (sessionId && input.transcript_path && !existsSync(sessionFile(shepherd, sessionId))) writeJson(sessionFile(shepherd, sessionId), { transcriptPath: input.transcript_path, sessionId, repo: session.commonRoot });
     const budget = budgetOf(session, task);
     if (budget.status === "hard") {
       return { decision: "block", reason: `Budget exhausted: ${budget.text}. Raise budgets in ~/.claude/shepherd.yaml or wait until tomorrow.` };

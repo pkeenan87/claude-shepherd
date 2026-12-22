@@ -108,17 +108,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path7) {
-      const ctrl = callVisitor(key, node, visitor, path7);
+    function visit_(key, node, visitor, path8) {
+      const ctrl = callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visit_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visit_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path7);
+            const ci = visit_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -129,13 +129,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = visit_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = visit_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path7);
+          const cv = visit_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -156,17 +156,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path7) {
-      const ctrl = await callVisitor(key, node, visitor, path7);
+    async function visitAsync_(key, node, visitor, path8) {
+      const ctrl = await callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visitAsync_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visitAsync_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path7);
+            const ci = await visitAsync_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -177,13 +177,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path7);
+          const cv = await visitAsync_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -210,23 +210,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path7) {
+    function callVisitor(key, node, visitor, path8) {
       if (typeof visitor === "function")
-        return visitor(key, node, path7);
+        return visitor(key, node, path8);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path7);
+        return visitor.Map?.(key, node, path8);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path7);
+        return visitor.Seq?.(key, node, path8);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path7);
+        return visitor.Pair?.(key, node, path8);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path7);
+        return visitor.Scalar?.(key, node, path8);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path7);
+        return visitor.Alias?.(key, node, path8);
       return void 0;
     }
-    function replaceNode(key, path7, node) {
-      const parent = path7[path7.length - 1];
+    function replaceNode(key, path8, node) {
+      const parent = path8[path8.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -838,10 +838,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path7, value) {
+    function collectionFromPath(schema, path8, value) {
       let v = value;
-      for (let i = path7.length - 1; i >= 0; --i) {
-        const k = path7[i];
+      for (let i = path8.length - 1; i >= 0; --i) {
+        const k = path8[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -860,7 +860,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done;
+    var isEmptyPath = (path8) => path8 == null || typeof path8 === "object" && !!path8[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -890,11 +890,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path7, value) {
-        if (isEmptyPath(path7))
+      addIn(path8, value) {
+        if (isEmptyPath(path8))
           this.add(value);
         else {
-          const [key, ...rest] = path7;
+          const [key, ...rest] = path8;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -908,8 +908,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        const [key, ...rest] = path7;
+      deleteIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -923,8 +923,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        const [key, ...rest] = path7;
+      getIn(path8, keepScalar) {
+        const [key, ...rest] = path8;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -942,8 +942,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path7) {
-        const [key, ...rest] = path7;
+      hasIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -953,8 +953,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        const [key, ...rest] = path7;
+      setIn(path8, value) {
+        const [key, ...rest] = path8;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3469,9 +3469,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path7, value) {
+      addIn(path8, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path7, value);
+          this.contents.addIn(path8, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3546,14 +3546,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        if (Collection.isEmptyPath(path7)) {
+      deleteIn(path8) {
+        if (Collection.isEmptyPath(path8)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path8) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3568,10 +3568,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        if (Collection.isEmptyPath(path7))
+      getIn(path8, keepScalar) {
+        if (Collection.isEmptyPath(path8))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path8, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3582,10 +3582,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path7) {
-        if (Collection.isEmptyPath(path7))
+      hasIn(path8) {
+        if (Collection.isEmptyPath(path8))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path8) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3602,13 +3602,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        if (Collection.isEmptyPath(path7)) {
+      setIn(path8, value) {
+        if (Collection.isEmptyPath(path8)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path8), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path7, value);
+          this.contents.setIn(path8, value);
         }
       }
       /**
@@ -5569,9 +5569,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path7) => {
+    visit.itemAtPath = (cst, path8) => {
       let item = cst;
-      for (const [field, index] of path7) {
+      for (const [field, index] of path8) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5580,23 +5580,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path7) => {
-      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
-      const field = path7[path7.length - 1][0];
+    visit.parentCollection = (cst, path8) => {
+      const parent = visit.itemAtPath(cst, path8.slice(0, -1));
+      const field = path8[path8.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path7, item, visitor) {
-      let ctrl = visitor(item, path7);
+    function _visit(path8, item, visitor) {
+      let ctrl = visitor(item, path8);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path7.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path8.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5607,10 +5607,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path7);
+            ctrl = ctrl(item, path8);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path8) : ctrl;
     }
     exports.visit = visit;
   }
@@ -7363,16 +7363,16 @@ var require_dist = __commonJS({
 
 // src/cli/shepherd-config-main.ts
 import { readFileSync as readFileSync6 } from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/cli/shepherd-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { createHash } from "node:crypto";
 import { execFile as execFile2, execFileSync } from "node:child_process";
-import { existsSync as existsSync4, readdirSync as readdirSync3, readFileSync as readFileSync5 } from "node:fs";
+import { existsSync as existsSync4, readdirSync as readdirSync4, readFileSync as readFileSync5 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 import { promisify as promisify2 } from "node:util";
 
 // src/domain.ts
@@ -9498,6 +9498,63 @@ function contextMismatch(model, configured, actual) {
   return `The local server runs ${model} with a ${actual}-token context window, but ${where}: ${risk2}. Set contextWindow: ${actual} on its local.models entry.`;
 }
 
+// src/session-notes.ts
+import { readdirSync as readdirSync3, realpathSync } from "node:fs";
+import path5 from "node:path";
+var repoSlug = (dir2) => dir2.replace(/[^A-Za-z0-9]/g, "-");
+function pathForms2(dir2) {
+  const forms = /* @__PURE__ */ new Set([path5.resolve(dir2)]);
+  try {
+    forms.add(realpathSync(dir2));
+  } catch {
+  }
+  return [...forms];
+}
+function belongsToRepo(note, commonRoots, slugs) {
+  if (typeof note.repo === "string" && note.repo.length > 0) {
+    return pathForms2(note.repo).some((form) => commonRoots.has(form));
+  }
+  if (typeof note.transcriptPath === "string" && note.transcriptPath.length > 0) {
+    return slugs.has(path5.basename(path5.dirname(note.transcriptPath)));
+  }
+  return false;
+}
+function latestRepoNote(shepherd, scope) {
+  const commonRoots = new Set(pathForms2(scope.commonRoot));
+  const slugs = new Set([...pathForms2(scope.commonRoot), ...pathForms2(scope.root)].map(repoSlug));
+  let best;
+  let bestTime = -Infinity;
+  try {
+    for (const name of readdirSync3(path5.join(shepherd, "sessions"))) {
+      if (!name.endsWith(".json") || name.endsWith(".pending.json") || name.endsWith(".compact.json")) continue;
+      const candidate = readJson(path5.join(shepherd, "sessions", name));
+      if (!candidate || !belongsToRepo(candidate, commonRoots, slugs)) continue;
+      const t = candidate.lastTurnEnd ? Date.parse(candidate.lastTurnEnd) : NaN;
+      if (Number.isFinite(t) && t > bestTime) {
+        bestTime = t;
+        best = candidate;
+      }
+    }
+  } catch {
+    return void 0;
+  }
+  return best;
+}
+function contextInfo(note, config, now) {
+  if (!note || typeof note.contextTokens !== "number" || note.contextTokens <= 0 || !note.lastTurnEnd) return void 0;
+  const ended = Date.parse(note.lastTurnEnd);
+  if (!Number.isFinite(ended)) return void 0;
+  const idleMs = Math.max(0, now.getTime() - ended);
+  if (idleMs > 24 * 60 * 6e4) return void 0;
+  const thresholdMs = Math.max(1, config.budgets.idleWarnMinutes || 5) * 6e4;
+  return {
+    contextTokens: note.contextTokens,
+    warm: idleMs < thresholdMs,
+    idleMinutes: Math.round(idleMs / 6e4),
+    ...note.model ? { model: note.model } : {}
+  };
+}
+
 // src/cli/shepherd-config.ts
 var execFileAsync2 = promisify2(execFile2);
 var LOCAL_PRESETS = [
@@ -9540,11 +9597,11 @@ function gitWorktreeRoots(cwd) {
     });
     const [top, commonRaw, dirRaw, head] = out.trim().split(/\r?\n/);
     const root = top?.trim() || cwd;
-    const resolvedCommon = commonRaw ? path5.resolve(cwd, commonRaw.trim()) : path5.join(root, ".git");
-    const commonRoot = path5.basename(resolvedCommon) === ".git" ? path5.dirname(resolvedCommon) : root;
-    const gitDir = dirRaw ? path5.resolve(cwd, dirRaw.trim()) : path5.join(root, ".git");
-    const isWorktree = path5.resolve(gitDir) !== path5.resolve(resolvedCommon);
-    return { root, commonRoot, isWorktree, head, ...isWorktree ? { activePointer: path5.join(gitDir, "shepherd-active.json") } : {} };
+    const resolvedCommon = commonRaw ? path6.resolve(cwd, commonRaw.trim()) : path6.join(root, ".git");
+    const commonRoot = path6.basename(resolvedCommon) === ".git" ? path6.dirname(resolvedCommon) : root;
+    const gitDir = dirRaw ? path6.resolve(cwd, dirRaw.trim()) : path6.join(root, ".git");
+    const isWorktree = path6.resolve(gitDir) !== path6.resolve(resolvedCommon);
+    return { root, commonRoot, isWorktree, head, ...isWorktree ? { activePointer: path6.join(gitDir, "shepherd-active.json") } : {} };
   } catch {
     return { root: cwd, commonRoot: cwd, isWorktree: false };
   }
@@ -9591,7 +9648,7 @@ function fileView(file) {
 }
 function contextFor(cwd, { roots, config } = effective(cwd)) {
   const { commonRoot, activePointer } = roots;
-  return { cwd, config, store: new TaskStore(path5.join(commonRoot, config.workspaceDir), activePointer), now: () => /* @__PURE__ */ new Date() };
+  return { cwd, config, store: new TaskStore(path6.join(commonRoot, config.workspaceDir), activePointer), now: () => /* @__PURE__ */ new Date() };
 }
 function modelRow(key, eff) {
   const { config } = eff;
@@ -9696,34 +9753,6 @@ function scopeView(records, limitUsd, config) {
     ...breakdown(records, config)
   };
 }
-function latestSessionContext(shepherd, config, now) {
-  try {
-    let best;
-    let bestTime = -1;
-    for (const name of readdirSync3(path5.join(shepherd, "sessions"))) {
-      if (!name.endsWith(".json") || name.endsWith(".pending.json") || name.endsWith(".compact.json")) continue;
-      const note = readJson(path5.join(shepherd, "sessions", name));
-      if (!note || typeof note.contextTokens !== "number" || note.contextTokens <= 0 || !note.lastTurnEnd) continue;
-      const t = Date.parse(note.lastTurnEnd);
-      if (Number.isFinite(t) && t > bestTime) {
-        bestTime = t;
-        best = { lastTurnEnd: note.lastTurnEnd, contextTokens: note.contextTokens, ...note.model ? { model: note.model } : {} };
-      }
-    }
-    if (!best || bestTime < 0) return null;
-    const idleMs = Math.max(0, now.getTime() - bestTime);
-    if (idleMs > 24 * 60 * 6e4) return null;
-    const thresholdMs = Math.max(1, config.budgets.idleWarnMinutes || 5) * 6e4;
-    return {
-      contextTokens: best.contextTokens,
-      warm: idleMs < thresholdMs,
-      idleMinutes: Math.round(idleMs / 6e4),
-      ...best.model ? { model: best.model } : {}
-    };
-  } catch {
-    return null;
-  }
-}
 function activeTicketViews(task) {
   if (!task?.plan?.tickets?.length) return [];
   return task.plan.tickets.map((ticket) => {
@@ -9745,31 +9774,31 @@ function activeTicketViews(task) {
 }
 function findPlanFile(cwd, store, task) {
   if (!task) return null;
-  const mirrored = path5.join(cwd, "_plans", `${displayName(task)}.md`);
+  const mirrored = path6.join(cwd, "_plans", `${displayName(task)}.md`);
   if (existsSync4(mirrored)) return mirrored;
-  const internal = path5.join(store.taskDir(task.taskId), "plan.md");
+  const internal = path6.join(store.taskDir(task.taskId), "plan.md");
   return existsSync4(internal) ? internal : null;
 }
 function findLatestReviewFile(store, task) {
   if (task) {
-    const taskRev = path5.join(store.taskDir(task.taskId), "reports", "review.md");
+    const taskRev = path6.join(store.taskDir(task.taskId), "reports", "review.md");
     if (existsSync4(taskRev)) return taskRev;
   }
-  const dir2 = path5.join(store.root, "reports");
+  const dir2 = path6.join(store.root, "reports");
   try {
-    const md = readdirSync3(dir2).filter((name) => name.startsWith("review-") && name.endsWith(".md")).sort().at(-1);
-    return md ? path5.join(dir2, md) : null;
+    const md = readdirSync4(dir2).filter((name) => name.startsWith("review-") && name.endsWith(".md")).sort().at(-1);
+    return md ? path6.join(dir2, md) : null;
   } catch {
     return null;
   }
 }
 function show(cwd) {
   const eff = effective(cwd);
-  const { config, paths, roots: { commonRoot, head } } = eff;
+  const { config, paths, roots: { root, commonRoot, head } } = eff;
   const ctx = contextFor(cwd, eff);
   const now = /* @__PURE__ */ new Date();
   const shepherd = shepherdHome();
-  const workspace = path5.join(commonRoot, config.workspaceDir);
+  const workspace = path6.join(commonRoot, config.workspaceDir);
   const stored = ctx.store.readActive();
   const tasks = listTasks(ctx);
   const records = ctx.store.readLedger();
@@ -9816,7 +9845,7 @@ function show(cwd) {
     reviewStale,
     reviewPassed: reviewStale ? null : activeTaskObj?.review?.passed ?? null,
     reviewFindings: activeTaskObj?.review ? activeTaskObj.review.findings.length + (activeTaskObj.review.modelReview?.findings.length ?? 0) + (activeTaskObj.review.carried?.length ?? 0) : 0,
-    sessionContext: latestSessionContext(shepherd, config, now),
+    sessionContext: contextInfo(latestRepoNote(shepherd, { commonRoot, root }), config, now) ?? null,
     costs: {
       today: scopeView(todayRecords.length > 0 ? todayRecords : recordsForDay(records, now, dayKey), config.budgets.dailyUsd, config),
       plan: active2 ? { id: active2.id, name: active2.name, ...scopeView(records.filter((record) => record.taskId === active2.id), config.budgets.taskUsd, config) } : null,
@@ -10060,7 +10089,7 @@ function listsAutoSmart(output) {
 async function cursorModels(options = {}) {
   const now = options.now ?? Date.now;
   const dir2 = options.home ?? shepherdHome();
-  const cache = path5.join(dir2, CURSOR_CACHE_FILE);
+  const cache = path6.join(dir2, CURSOR_CACHE_FILE);
   let smart;
   let source = "cache";
   try {
@@ -10185,7 +10214,7 @@ function flag(args, name, allowDashValue = false) {
   return val;
 }
 function dirOf(cwd) {
-  return path5.resolve(cwd.startsWith("~/") ? path5.join(homedir3(), cwd.slice(2)) : cwd);
+  return path6.resolve(cwd.startsWith("~/") ? path6.join(homedir3(), cwd.slice(2)) : cwd);
 }
 function authFetch(cwd, baseUrl) {
   const local = effective(cwd).config.local;
@@ -10279,13 +10308,13 @@ var savedPath = (file) => {
   }
   return void 0;
 };
-var dir = path6.dirname(fileURLToPath(import.meta.url));
-for (const file of [path6.join(dir, "install.json"), path6.join(dir, "..", "panel-cli.json")]) {
+var dir = path7.dirname(fileURLToPath(import.meta.url));
+for (const file of [path7.join(dir, "install.json"), path7.join(dir, "..", "panel-cli.json")]) {
   const saved = savedPath(file);
   if (!saved) continue;
-  const cur = (process.env.PATH ?? "").split(path6.delimiter).filter(Boolean);
-  const merged = [.../* @__PURE__ */ new Set([...cur, ...saved.split(path6.delimiter).filter(Boolean)])];
-  if (merged.length > 0) process.env.PATH = merged.join(path6.delimiter);
+  const cur = (process.env.PATH ?? "").split(path7.delimiter).filter(Boolean);
+  const merged = [.../* @__PURE__ */ new Set([...cur, ...saved.split(path7.delimiter).filter(Boolean)])];
+  if (merged.length > 0) process.env.PATH = merged.join(path7.delimiter);
 }
 process.stdout.on("error", (error) => process.exit(error.code === "EPIPE" ? 0 : 1));
 process.exitCode = await main(process.argv.slice(2));

@@ -1,30 +1,41 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cursorModels, listsAutoSmart, localAdd, localDetect, localRemove, main, planActivate, planClose, setKey, show } from "../src/cli/shepherd-config.js";
 import { loadConfig } from "../src/config.js";
 import type { CostRecord, TaskState } from "../src/domain.js";
+import { claudeProjectSlug } from "../src/runner/agent-usage.js";
+import { sessionFile, writeJson } from "../src/shepherd-home.js";
 import { TaskStore } from "../src/storage/store.js";
+import { tempRepo } from "./helpers.js";
 
 type Doc = Record<string, any>;
 
 describe("shepherd-config CLI", () => {
   let home: string;
+  let shepherd: string;
   let project: string;
   let priorHome: string | undefined;
+  let priorShepherdHome: string | undefined;
   beforeEach(() => {
     priorHome = process.env.HOME;
+    priorShepherdHome = process.env.SHEPHERD_HOME;
     home = mkdtempSync(path.join(tmpdir(), "shepherd-cli-home-"));
+    shepherd = path.join(home, "shepherd-home");
     project = mkdtempSync(path.join(tmpdir(), "shepherd-cli-proj-"));
     process.env.HOME = home;
+    process.env.SHEPHERD_HOME = shepherd;
     mkdirSync(path.join(home, ".claude"), { recursive: true });
     mkdirSync(path.join(project, ".shepherd"), { recursive: true });
   });
   afterEach(() => {
     if (priorHome === undefined) delete process.env.HOME;
     else process.env.HOME = priorHome;
+    if (priorShepherdHome === undefined) delete process.env.SHEPHERD_HOME;
+    else process.env.SHEPHERD_HOME = priorShepherdHome;
   });
   const userFile = () => path.join(home, ".claude", "shepherd.yaml");
   const user = (yaml: string) => writeFileSync(userFile(), yaml);
@@ -74,6 +85,61 @@ describe("shepherd-config CLI", () => {
       expect(r.modelsShadowedByProject).toBe(true);
       expect(r.models.low).toMatchObject({ value: "xai/grok-5", source: "project" });
       expect(r.models.medium.source).toBe("default");
+    });
+
+    it("scopes sessionContext to this repo, shares it with worktrees, falls back to transcript slug, and hides after compaction", async () => {
+      const repo = await tempRepo();
+      const other = await tempRepo();
+      const wtParent = realpathSync(mkdtempSync(path.join(tmpdir(), "shepherd-cli-wt-")));
+      const wt = path.join(wtParent, "feat");
+      execFileSync("git", ["worktree", "add", "-b", "feat", wt], { cwd: repo, stdio: "ignore" });
+
+      const now = Date.now();
+      const isoAt = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+
+      // Only another repo has a note -> null for this repo.
+      writeJson(sessionFile(shepherd, "other-1"), {
+        lastTurnEnd: isoAt(-60_000),
+        contextTokens: 300_000,
+        model: "claude-opus-5-5",
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(other)}/other-1.jsonl`,
+        sessionId: "other-1",
+        repo: other,
+      });
+      expect((show(repo) as Doc).sessionContext).toBeNull();
+
+      // Legacy note without repo matches by transcript folder slug only.
+      writeJson(sessionFile(shepherd, "legacy-1"), {
+        lastTurnEnd: isoAt(-180_000),
+        contextTokens: 75_000,
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(repo)}/legacy-1.jsonl`,
+        sessionId: "legacy-1",
+      });
+      expect((show(repo) as Doc).sessionContext).toMatchObject({ contextTokens: 75_000, warm: true });
+      expect((show(other) as Doc).sessionContext).toMatchObject({ contextTokens: 300_000, warm: true });
+
+      // Note with repo=commonRoot is shared with a linked worktree, while an even newer note in another repo is ignored.
+      writeJson(sessionFile(shepherd, "main-1"), {
+        lastTurnEnd: isoAt(-120_000),
+        contextTokens: 140_000,
+        model: "claude-opus-5-5",
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(repo)}/main-1.jsonl`,
+        sessionId: "main-1",
+        repo,
+      });
+      expect((show(repo) as Doc).sessionContext).toMatchObject({ contextTokens: 140_000, model: "claude-opus-5-5" });
+      expect((show(wt) as Doc).sessionContext).toMatchObject({ contextTokens: 140_000, model: "claude-opus-5-5" });
+
+      // Newer compacted note for this repo (contextTokens: 0) hides the badge and never falls back to older sessions.
+      writeJson(sessionFile(shepherd, "compacted-1"), {
+        lastTurnEnd: isoAt(-30_000),
+        contextTokens: 0,
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(repo)}/compacted-1.jsonl`,
+        sessionId: "compacted-1",
+        repo,
+      });
+      expect((show(repo) as Doc).sessionContext).toBeNull();
+      expect((show(wt) as Doc).sessionContext).toBeNull();
     });
   });
 
