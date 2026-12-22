@@ -47,7 +47,7 @@ vi.mock("gpui-base", async () => {
     NumberInput: { new: make },
     Select: { new: (id: string) => element("Select").id(id) },
     Popup: { new: (_id: string, trigger: unknown) => element("Popup").child(trigger) },
-    Scrollbar: { vertical: make },
+    Scrollbar: { vertical: (id: string) => element("Scrollbar").vertical(id) },
     ScrollHandle: { new: () => ({ scroll_to_item: vi.fn() }) },
   };
 });
@@ -59,7 +59,7 @@ vi.mock("herdr", () => ({
   spaces: () => [],
   agents: () => [],
   machines: () => [],
-  terminals: () => [],
+  terminals: vi.fn(() => []),
   knownAgents: async () => [],
   theme: () => THEME,
   appHome: () => "/app",
@@ -73,8 +73,10 @@ vi.mock("herdr", () => ({
 }));
 
 let Panel: any;
+let herdr: any;
 beforeAll(async () => {
   Panel = (await import(pathToFileURL(path.join(__dirname, "..", "herdr", "shepherd-config", "main.js")).href)).default;
+  herdr = await import("herdr");
 });
 
 const cx = () => ({ notify: vi.fn() });
@@ -497,5 +499,124 @@ describe("ticket rows and pinned bar", () => {
     const cleanBar = byId(cleanTree, "ticket-bar-toggle");
     expect(collectTexts(cleanBar)).toContain("1/2 tickets");
     expect(cleanBar.calls.accessibility_label).toEqual(["Tickets, open, 1 of 2 done"]);
+  });
+});
+
+describe("bounded agent strip and honest quick actions", () => {
+  it("bounds 12 sub-agents in a scrollable list with paired scrollbar, flex_none rows, blocked first, and no fixed height", () => {
+    const list = Array.from({ length: 12 }, (_, i) => ({
+      address: `t${i + 1}`,
+      cwd: "/repo",
+      status: i === 5 || i === 10 ? "blocked" : "working",
+      labels: { "shepherd.ticket": String(i + 1).padStart(2, "0") },
+      program: { name: "claude" },
+    }));
+    herdr.terminals.mockReturnValue(list);
+    try {
+      const panel = makePanel();
+      const tree = panel.render(cx());
+      const strip = byId(tree, "sub-agents-strip");
+      expect(strip).toBeTruthy();
+      expect(strip.calls.flex_none).toBeTruthy();
+      expect(collectTexts(strip)).toContain("2 waiting for you");
+
+      const scrollList = byId(strip, "sub-agents-list");
+      expect(scrollList).toBeTruthy();
+      expect(scrollList.calls.overflow_y_scroll).toBeTruthy();
+      expect(scrollList.calls.max_h?.[0]).toBeGreaterThanOrEqual(140);
+      expect(scrollList.calls.max_h?.[0]).toBeLessThanOrEqual(200);
+      expect(scrollList.calls.h).toBeUndefined();
+
+      const scrollbar = findAll(strip, (n) => n.kind === "Scrollbar")[0];
+      expect(scrollbar).toBeTruthy();
+      expect(scrollbar.calls.vertical).toEqual(["sub-agents-list"]);
+
+      const rows = scrollList.kids;
+      expect(rows).toHaveLength(12);
+      for (const row of rows) {
+        expect(row.calls.flex_none).toBeTruthy();
+      }
+      // Blocked agents stay first.
+      expect(rows.slice(0, 2).map((r: any) => r.calls.id[0])).toEqual(["subagent-t6", "subagent-t11"]);
+
+      // Few agents use the same max_h without fixed height so no blank space is left.
+      herdr.terminals.mockReturnValue(list.slice(0, 2));
+      const fewStrip = byId(panel.render(cx()), "sub-agents-strip");
+      expect(collectTexts(fewStrip)).toContain("Agents (2)");
+      const fewList = byId(fewStrip, "sub-agents-list");
+      expect(fewList.kids).toHaveLength(2);
+      expect(fewList.calls.h).toBeUndefined();
+      expect(fewList.calls.max_h?.[0]).toBeGreaterThanOrEqual(140);
+    } finally {
+      herdr.terminals.mockReturnValue([]);
+    }
+  });
+
+  it("labels cleanup as Preview cleanup with an honest tooltip and still runs cleanup --dry-run", () => {
+    const panel = makePanel();
+    const spy = vi.spyOn(panel, "runShepherdAction").mockImplementation(() => {});
+    const tree = panel.render(cx());
+    const cleanBtn = byId(tree, "qa-clean");
+    expect(cleanBtn).toBeTruthy();
+    expect(collectTexts(cleanBtn)).toEqual(["Preview cleanup"]);
+    expect(cleanBtn.calls.tooltip).toEqual(["Lists what cleanup would remove. Deletes nothing."]);
+
+    const c = cx();
+    cleanBtn.calls.on_click[0](null, c);
+    expect(spy).toHaveBeenCalledWith("cleanup", ["cleanup", "--dry-run"], c, { peek: true });
+  });
+
+  it("shows the wrapping approval summary under Approve and hides it when approved or absent", () => {
+    const panel = makePanel();
+    panel.data.plans = [
+      {
+        id: "p1",
+        name: "my-plan",
+        state: "awaiting approval",
+        phase: "AWAITING_PLAN_APPROVAL",
+        approved: false,
+        active: true,
+        closed: false,
+        spendUsd: 0,
+        unknown: 0,
+        ticketsTotal: 6,
+        ticketsDone: 0,
+        ticketsFailed: 0,
+      },
+    ];
+    panel.data.approval = {
+      version: 2,
+      tickets: 6,
+      models: [
+        { difficulty: "low", model: "agent:agy/gemini-4-neon-high", count: 1 },
+        { difficulty: "medium", model: "agent:codex/gpt-6.3-astra", count: 4 },
+        { difficulty: "high", model: "agent:claude/opus", count: 1 },
+      ],
+    };
+
+    const tree = panel.render(cx());
+    const cockpit = byId(tree, "cockpit-bar");
+    expect(byId(cockpit, "qa-approve")).toBeTruthy();
+    const approvalNode = byId(cockpit, "cockpit-approval");
+    expect(approvalNode).toBeTruthy();
+    expect(approvalNode.calls.text_color).toEqual([THEME.muted]);
+    expect(approvalNode.calls.truncate).toBeUndefined();
+    expect(collectTexts(approvalNode)).toEqual([
+      "Approves v2: 6 tickets · 1 low (agent:agy/gemini-4-neon-high), 4 medium (agent:codex/gpt-6.3-astra), 1 high (agent:claude/opus)",
+    ]);
+
+    // Older CLI without approval field: Approve still renders, no approval line drawn.
+    delete panel.data.approval;
+    const olderTree = panel.render(cx());
+    expect(byId(olderTree, "qa-approve")).toBeTruthy();
+    expect(byId(olderTree, "cockpit-approval")).toBeUndefined();
+
+    // Once approved: Approve is replaced by Build and no approval line is drawn.
+    panel.data.plans[0].approved = true;
+    panel.data.approval = null;
+    const approvedTree = panel.render(cx());
+    expect(byId(approvedTree, "qa-approve")).toBeUndefined();
+    expect(byId(approvedTree, "qa-build")).toBeTruthy();
+    expect(byId(approvedTree, "cockpit-approval")).toBeUndefined();
   });
 });

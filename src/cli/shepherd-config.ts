@@ -12,16 +12,17 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { isMap, isScalar, parse, parseDocument, type Document } from "yaml";
-import { agentTable, parseTicketModel, ranModelText, ticketModelProblem } from "../agents.js";
+import { agentTable, modelText, parseTicketModel, ranModelText, ticketModelProblem } from "../agents.js";
 import { discoverAgentModels, type DiscoverOptions } from "../agent-models.js";
 import { MODEL_KEYS, configPaths, displayPath, loadConfig, normalizeReviewerSpec, parseConfig, type LocalModelConfig, type ReviewerSpec, type WorkflowConfig } from "../config.js";
 import { budgetStatusFor, makeDayKey, recordsForDay, summarize, unpricedModels, type SpendBucket } from "../cost/ledger.js";
-import { ticketDifficulty, type CostRecord, type TaskState } from "../domain.js";
+import { ticketDifficulty, type CostRecord, type Difficulty, type TaskState } from "../domain.js";
 import { reviewLabel } from "../orchestrator/build.js";
 import { iso, type WorkflowContext } from "../orchestrator/context.js";
 import { move } from "../orchestrator/machine.js";
 import { assertGraph } from "../orchestrator/plan.js";
 import { freezeApproval } from "../orchestrator/planning.js";
+import { RUNGS, modelFor } from "../orchestrator/routing.js";
 import { closeTask, displayName, isClosed, listTasks, stateText, unfinishedTasks } from "../orchestrator/tasks.js";
 import { contextMismatch, probeLocalContext, serverOrigin } from "../providers/local-context.js";
 import { outdatedPass } from "../review/review.js";
@@ -308,6 +309,37 @@ function activeTicketViews(task: TaskState | undefined): Json[] {
   });
 }
 
+function approvalModelName(config: WorkflowConfig, difficulty: Difficulty): string {
+  try {
+    return modelText(modelFor(config, difficulty));
+  } catch {
+    const raw = config.models?.[difficulty];
+    return typeof raw === "string" && raw.trim() ? raw.trim() : "unconfigured";
+  }
+}
+
+function approvalView(task: TaskState | undefined, config: WorkflowConfig): Json | null {
+  if (!task || task.phase !== "AWAITING_PLAN_APPROVAL" || !task.plan || task.approvedVersion === task.plan.version) {
+    return null;
+  }
+  const tickets = task.plan.tickets ?? [];
+  const counts = new Map<Difficulty, number>();
+  for (const ticket of tickets) {
+    const difficulty = ticketDifficulty(ticket);
+    counts.set(difficulty, (counts.get(difficulty) ?? 0) + 1);
+  }
+  const models = RUNGS.flatMap((difficulty) => {
+    const count = counts.get(difficulty);
+    if (!count) return [];
+    return [{ difficulty, model: approvalModelName(config, difficulty), count }];
+  });
+  return {
+    version: task.plan.version,
+    tickets: tickets.length,
+    models,
+  };
+}
+
 function findPlanFile(cwd: string, store: TaskStore, task: TaskState | undefined): string | null {
   if (!task) return null;
   const mirrored = path.join(cwd, "_plans", `${displayName(task)}.md`);
@@ -383,6 +415,7 @@ export function show(cwd: string): Json {
       shadowedByProject: isRecord(eff.project?.budgets),
     },
     plans,
+    approval: approvalView(activeTaskObj, config),
     activeTickets: activeTicketViews(activeTaskObj),
     buildClaimRunning,
     liveBuild: buildClaimRunning || (!!activeTaskObj && ctx.store.buildInProgress(activeTaskObj.taskId)),

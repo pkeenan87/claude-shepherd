@@ -54,6 +54,7 @@ describe("shepherd-config CLI", () => {
       expect(r.agentsWithModelFlag).toContain("claude");
       expect(r.budgets).toEqual({ taskUsd: 20, dailyUsd: 75, idleAction: "warn", shadowedByProject: false });
       expect(r.plans).toEqual([]);
+      expect(r.approval).toBeNull();
       expect(r.costs.plan).toBeNull();
       expect(r.costs.today).toMatchObject({ spendUsd: 0, limitUsd: 75, status: "ok", unknown: 0 });
       expect(r.files.user).toMatchObject({ path: userFile(), exists: false, sha256: sha("") });
@@ -374,7 +375,7 @@ describe("shepherd-config CLI", () => {
       request: `Request for ${name}`,
       ...extra,
     });
-    const ticket = (id: string) => ({ id, title: id, description: "d", acceptance: ["ok"], files: [], checks: [], difficulty: "low" }) as never;
+    const ticket = (id: string, difficulty: "low" | "medium" | "high" = "low") => ({ id, title: id, description: "d", acceptance: ["ok"], files: [], checks: [], difficulty }) as never;
     const run = (status: "done" | "failed" | "in-progress") => ({ status, attempts: 1, turns: 1, tokens: 1, costUsd: 0, maxContextTokens: 1, crossedTarget: false }) as never;
     const entry = (n: number, extra: Partial<CostRecord>): CostRecord => ({
       id: `c${n}`, at: new Date().toISOString(), taskId: "task-alpha", phase: "IMPLEMENTING", provider: "anthropic", model: "claude-sonnet-5-5", tier: "medium", requests: 1,
@@ -451,6 +452,8 @@ describe("shepherd-config CLI", () => {
       expect(approved.note).toContain("Approved plan v1");
       expect(approved.plans.find((p: Doc) => p.id === "task-draft").approved).toBe(true);
       expect(store.load("task-draft")?.approvedVersion).toBe(1);
+      expect(approved.approval).toBeNull();
+      expect((show(project) as Doc).approval).toBeNull();
 
       // build-pause pauses task-alpha and lifts the build-in-progress marker.
       store.setActive("task-alpha");
@@ -461,6 +464,70 @@ describe("shepherd-config CLI", () => {
       expect(paused.ok).toBe(true);
       expect(paused.plans.find((p: Doc) => p.id === "task-alpha").phase).toBe("PAUSED");
       expect(store.buildInProgress("task-alpha")).toBe(false);
+    });
+
+    it("show returns approval summary only for an unapproved draft awaiting approval, and never throws on a bad model", async () => {
+      // Active task is IMPLEMENTING -> approval is null.
+      expect((show(project) as Doc).approval).toBeNull();
+
+      user("models:\n  low: agent:agy/gemini-4-neon-high\n  medium: agent:codex/gpt-6.3-astra\n  high: anthropic/claude-opus-5-5:high\n");
+      await store.create(
+        task("review-me", {
+          phase: "AWAITING_PLAN_APPROVAL",
+          plan: {
+            version: 2,
+            createdAt: at,
+            summary: "s",
+            risks: [],
+            acceptance: ["ok"],
+            groups: [{ id: "g1", summary: "g1", files: [], dependsOn: [] }],
+            overlap: [],
+            securitySensitive: false,
+            // Deliberately out of order: show() must emit low, medium, high.
+            tickets: [
+              ticket("01", "high"),
+              ticket("02", "medium"),
+              ticket("03", "low"),
+              ticket("04", "medium"),
+              ticket("05", "medium"),
+              ticket("06", "medium"),
+            ],
+          },
+        }),
+      );
+      store.setActive("task-review-me");
+
+      const before = show(project) as Doc;
+      expect(before.approval).toEqual({
+        version: 2,
+        tickets: 6,
+        models: [
+          { difficulty: "low", model: "agent:agy/gemini-4-neon-high", count: 1 },
+          { difficulty: "medium", model: "agent:codex/gpt-6.3-astra", count: 4 },
+          { difficulty: "high", model: "anthropic/claude-opus-5-5", count: 1 },
+        ],
+      });
+
+      // Missing/invalid model in config must not make show() throw.
+      user("models:\n  low: agent:claude/haiku\n  high: agent:nope\n");
+      const withBadModel = show(project) as Doc;
+      expect(withBadModel.ok).toBe(true);
+      expect(withBadModel.approval).toEqual({
+        version: 2,
+        tickets: 6,
+        models: [
+          { difficulty: "low", model: "agent:claude/haiku", count: 1 },
+          { difficulty: "medium", model: "agent:claude/sonnet", count: 4 },
+          { difficulty: "high", model: "agent:nope", count: 1 },
+        ],
+      });
+
+      // Once approved, show() returns approval: null.
+      user("models:\n  low: agent:claude/haiku\n  medium: agent:claude/sonnet\n  high: agent:claude/opus\n");
+      let out = "";
+      expect(await main(["plan-approve", "--cwd", project, "--id", "task-review-me"], (t) => (out += t), () => undefined)).toBe(0);
+      expect(JSON.parse(out).approval).toBeNull();
+      expect((show(project) as Doc).approval).toBeNull();
     });
 
     it("costs: today against the daily budget, the active plan against the task budget, by model and phase", () => {

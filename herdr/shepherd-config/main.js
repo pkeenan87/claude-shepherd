@@ -32,6 +32,7 @@ import {
   addReviewer,
   agentModelItems,
   agentPick,
+  approvalText,
   buildTarget,
   clickedWriteTarget,
   ctxText,
@@ -67,6 +68,7 @@ import {
 
 const REFRESH_MS = 8000;
 const AGENT_POLL_MS = 2000;
+const SUB_AGENT_LIST_MAX_H = 176;
 const NO_RING = "#00000000"; // the focus border takes its place, so focusing never moves anything
 const ICON_DIR = "mods/shepherd-config/icons";
 const UNKNOWN_COST_TIP = "Includes an estimate for calls of unknown cost";
@@ -1369,8 +1371,45 @@ export default class ShepherdConfig extends View {
     }
     if (active.length === 0) return null;
     const waiting = active.filter((term) => term.status === "blocked").length;
+    const scrollId = "sub-agents-list";
+    const rows = active.map((term) => {
+      const st = term.status ?? "working";
+      const color = st === "blocked" ? t.blocked : st === "done" ? t.done : st === "working" ? t.working : t.muted;
+      const dot = div().size(7).rounded(4).bg(color);
+      const label = term.labels?.["shepherd.ticket"]
+        ? `ticket ${term.labels["shepherd.ticket"]}`
+        : term.labels?.["shepherd.review"]
+          ? "review"
+          : term.labels?.["shepherd.review-fix"]
+            ? "review fix"
+            : term.labels?.["shepherd.ticket-review"]
+              ? `review #${term.labels["shepherd.ticket-review"]}`
+              : term.labels?.["shepherd.action"]
+                ? `shepherd ${term.labels["shepherd.action"]}`
+                : term.name || term.address;
+      return h_flex()
+        .id(`subagent-${term.address}`)
+        .flex_none()
+        .gap(6)
+        .px(6)
+        .py(4)
+        .rounded(4)
+        .bg(t.raised)
+        .items_center()
+        .child(dot)
+        .child(
+          v_flex()
+            .flex_1()
+            .min_w(0)
+            .child(div().truncate().text_size(11).font_semibold().child(label))
+            .child(div().truncate().text_size(10).text_color(color).child(`${st}${term.program?.name ? ` · ${term.program.name}` : ""}`)),
+        )
+        .child(this.button(`peek-${term.address}`, st === "blocked" ? "Answer" : "Peek", t, { selected: st === "blocked", disabled: false, onClick: () => run("terminal.peek", { terminal: term.address }) }))
+        .child(this.button(`keep-${term.address}`, "Keep", t, { selected: false, disabled: false, onClick: () => run("terminal.keep", { terminal: term.address }) }));
+    });
     return v_flex()
       .id("sub-agents-strip")
+      .flex_none()
       .gap(4)
       .px(10)
       .py(6)
@@ -1383,41 +1422,21 @@ export default class ShepherdConfig extends View {
           .items_center()
           .child(div().text_size(10).font_semibold().text_color(t.muted).child(waiting ? `${waiting} waiting for you` : `Agents (${active.length})`)),
       )
-      .children(
-        active.map((term) => {
-          const st = term.status ?? "working";
-          const color = st === "blocked" ? t.blocked : st === "done" ? t.done : st === "working" ? t.working : t.muted;
-          const dot = div().size(7).rounded(4).bg(color);
-          const label = term.labels?.["shepherd.ticket"]
-            ? `ticket ${term.labels["shepherd.ticket"]}`
-            : term.labels?.["shepherd.review"]
-              ? "review"
-              : term.labels?.["shepherd.review-fix"]
-                ? "review fix"
-                : term.labels?.["shepherd.ticket-review"]
-                  ? `review #${term.labels["shepherd.ticket-review"]}`
-                  : term.labels?.["shepherd.action"]
-                    ? `shepherd ${term.labels["shepherd.action"]}`
-                    : term.name || term.address;
-          return h_flex()
-            .id(`subagent-${term.address}`)
-            .gap(6)
-            .px(6)
-            .py(4)
-            .rounded(4)
-            .bg(t.raised)
-            .items_center()
-            .child(dot)
-            .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .child(div().truncate().text_size(11).font_semibold().child(label))
-                .child(div().truncate().text_size(10).text_color(color).child(`${st}${term.program?.name ? ` · ${term.program.name}` : ""}`)),
-            )
-            .child(this.button(`peek-${term.address}`, st === "blocked" ? "Answer" : "Peek", t, { selected: st === "blocked", disabled: false, onClick: () => run("terminal.peek", { terminal: term.address }) }))
-            .child(this.button(`keep-${term.address}`, "Keep", t, { selected: false, disabled: false, onClick: () => run("terminal.keep", { terminal: term.address }) }));
-        }),
+      .child(
+        v_flex()
+          .relative()
+          .max_h(SUB_AGENT_LIST_MAX_H)
+          .child(
+            v_flex()
+              .id(scrollId)
+              .max_h(SUB_AGENT_LIST_MAX_H)
+              .min_h(0)
+              .overflow_y_scroll()
+              .gap(4)
+              .when(active.length > 4, (el) => el.pr(8))
+              .children(rows),
+          )
+          .child(Scrollbar.vertical(scrollId).absolute().inset_0()),
       );
   }
 
@@ -1426,12 +1445,13 @@ export default class ShepherdConfig extends View {
   cockpitBar(current, d, t) {
     const actions = [];
     const cockpitBusy = this.busy.has("cockpit");
+    let needsApproval = false;
     if (d.planFile) {
       actions.push({ id: "qa-plan", label: "Plan", onClick: () => this.openDoc(d.planFile) });
     }
     if (current) {
       const doneAll = current.ticketsTotal > 0 && current.ticketsDone >= current.ticketsTotal;
-      const needsApproval = current.phase === "AWAITING_PLAN_APPROVAL" && current.approved === false;
+      needsApproval = current.phase === "AWAITING_PLAN_APPROVAL" && current.approved === false;
       if (needsApproval) {
         actions.push({
           id: "qa-approve",
@@ -1486,7 +1506,8 @@ export default class ShepherdConfig extends View {
     }
     actions.push({
       id: "qa-clean",
-      label: "Cleanup",
+      label: "Preview cleanup",
+      tooltip: "Lists what cleanup would remove. Deletes nothing.",
       onClick: (_e, cx) => this.runShepherdAction("cleanup", ["cleanup", "--dry-run"], cx, { peek: true }),
     });
 
@@ -1495,6 +1516,7 @@ export default class ShepherdConfig extends View {
     const ctxTip = ctxPill
       ? `${ctx.contextTokens.toLocaleString("en-US")} tokens in the last session; prompt cache is ${ctx.warm ? "warm" : "cold"}${typeof ctx.idleMinutes === "number" && ctx.idleMinutes > 0 ? ` (${ctx.idleMinutes}m idle)` : ""}`
       : "";
+    const approvalLine = needsApproval ? approvalText(d.approval) : "";
     const note = this.noteLine("cockpit", t);
     return v_flex()
       .id("cockpit-bar")
@@ -1508,7 +1530,7 @@ export default class ShepherdConfig extends View {
           .gap(4)
           .flex_wrap()
           .items_center()
-          .children(actions.map((a) => this.button(a.id, a.label, t, { selected: false, disabled: cockpitBusy, accent: a.accent, onClick: a.onClick })))
+          .children(actions.map((a) => this.button(a.id, a.label, t, { selected: false, disabled: cockpitBusy, accent: a.accent, tooltip: a.tooltip, onClick: a.onClick })))
           .child(div().flex_1())
           .when(!!ctxPill, (el) =>
             el.child(
@@ -1524,6 +1546,15 @@ export default class ShepherdConfig extends View {
                 .child(ctxPill),
             ),
           ),
+      )
+      .when(!!approvalLine, (el) =>
+        el.child(
+          div()
+            .id("cockpit-approval")
+            .text_size(11)
+            .text_color(t.muted)
+            .child(approvalLine),
+        ),
       )
       .when(!!note, (el) => el.child(note));
   }

@@ -12,6 +12,7 @@ type Helpers = {
   ratio(spend: number, limit: number): number;
   ctxText(n: number): string;
   ticketsText(plan: { ticketsDone: number; ticketsTotal: number; ticketsFailed: number }): string;
+  approvalText(approval: unknown): string;
   durationText(ms: unknown): string;
   ticketStatusText(status: string, live?: boolean): string;
   ticketMeta(tk: Record<string, unknown>, live?: boolean): string;
@@ -107,6 +108,31 @@ describe("panel helpers", () => {
     expect([h.ratio(5, 20), h.ratio(30, 20), h.ratio(0, 20), h.ratio(5, 0)]).toEqual([0.25, 1, 0, 0]);
     expect(h.ticketsText({ ticketsDone: 1, ticketsTotal: 3, ticketsFailed: 0 })).toBe("1/3 tickets");
     expect(h.ticketsText({ ticketsDone: 1, ticketsTotal: 3, ticketsFailed: 2 })).toBe("1/3 tickets, 2 failed");
+  });
+
+  it("formats the plan approval summary line and stays empty when absent", () => {
+    expect(
+      h.approvalText({
+        version: 2,
+        tickets: 6,
+        models: [
+          { difficulty: "low", model: "agent:agy/gemini-4-neon-high", count: 1 },
+          { difficulty: "medium", model: "agent:codex/gpt-6.3-astra", count: 4 },
+          { difficulty: "high", model: "agent:claude/opus", count: 1 },
+        ],
+      }),
+    ).toBe("Approves v2: 6 tickets · 1 low (agent:agy/gemini-4-neon-high), 4 medium (agent:codex/gpt-6.3-astra), 1 high (agent:claude/opus)");
+    expect(
+      h.approvalText({
+        version: 1,
+        tickets: 1,
+        models: [{ difficulty: "low", model: "local/qwen", count: 1 }],
+      }),
+    ).toBe("Approves v1: 1 ticket · 1 low (local/qwen)");
+    expect(h.approvalText({ version: 1, tickets: 0, models: [] })).toBe("Approves v1: 0 tickets");
+    expect(h.approvalText(null)).toBe("");
+    expect(h.approvalText(undefined)).toBe("");
+    expect(h.approvalText({})).toBe("");
   });
 
   it("formats ticket durations, statuses and meta lines", () => {

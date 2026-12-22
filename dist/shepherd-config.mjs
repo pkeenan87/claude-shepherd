@@ -7455,6 +7455,9 @@ function ticketModelProblem(text, config = {}, options = {}) {
     return error instanceof Error ? error.message : String(error);
   }
 }
+function modelText(model) {
+  return model.kind === "pi" ? `${model.provider}/${model.id}` : `${AGENT_PREFIX}${model.name}${model.model ? `/${model.model}` : ""}`;
+}
 
 // src/agent-models.ts
 import { execFile } from "node:child_process";
@@ -9386,6 +9389,12 @@ function stateText(state) {
   return `building, ${finished} of ${total} tickets done`;
 }
 
+// src/orchestrator/routing.ts
+var RUNGS = ["low", "medium", "high"];
+function modelFor(config, difficulty) {
+  return parseTicketModel(config.models[difficulty], config);
+}
+
 // src/orchestrator/plan.ts
 function assertGraph(groups) {
   const ids = /* @__PURE__ */ new Set();
@@ -9772,6 +9781,35 @@ function activeTicketViews(task) {
     };
   });
 }
+function approvalModelName(config, difficulty) {
+  try {
+    return modelText(modelFor(config, difficulty));
+  } catch {
+    const raw = config.models?.[difficulty];
+    return typeof raw === "string" && raw.trim() ? raw.trim() : "unconfigured";
+  }
+}
+function approvalView(task, config) {
+  if (!task || task.phase !== "AWAITING_PLAN_APPROVAL" || !task.plan || task.approvedVersion === task.plan.version) {
+    return null;
+  }
+  const tickets = task.plan.tickets ?? [];
+  const counts = /* @__PURE__ */ new Map();
+  for (const ticket of tickets) {
+    const difficulty = ticketDifficulty(ticket);
+    counts.set(difficulty, (counts.get(difficulty) ?? 0) + 1);
+  }
+  const models = RUNGS.flatMap((difficulty) => {
+    const count = counts.get(difficulty);
+    if (!count) return [];
+    return [{ difficulty, model: approvalModelName(config, difficulty), count }];
+  });
+  return {
+    version: task.plan.version,
+    tickets: tickets.length,
+    models
+  };
+}
 function findPlanFile(cwd, store, task) {
   if (!task) return null;
   const mirrored = path6.join(cwd, "_plans", `${displayName(task)}.md`);
@@ -9837,6 +9875,7 @@ function show(cwd) {
       shadowedByProject: isRecord2(eff.project?.budgets)
     },
     plans,
+    approval: approvalView(activeTaskObj, config),
     activeTickets: activeTicketViews(activeTaskObj),
     buildClaimRunning,
     liveBuild: buildClaimRunning || !!activeTaskObj && ctx.store.buildInProgress(activeTaskObj.taskId),

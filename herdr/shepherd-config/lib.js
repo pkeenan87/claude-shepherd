@@ -152,6 +152,20 @@ export function ticketsText(plan) {
   return plan.ticketsDone + "/" + plan.ticketsTotal + " tickets" + failed;
 }
 
+// 'Approves v2: 6 tickets · 1 low (agent:agy/...), 4 medium (...), 1 high (...)', or '' when absent.
+export function approvalText(approval) {
+  if (!approval || typeof approval !== "object") return "";
+  if (typeof approval.version !== "number" || !Number.isFinite(approval.version)) return "";
+  if (typeof approval.tickets !== "number" || !Number.isFinite(approval.tickets)) return "";
+  const head = `Approves v${approval.version}: ${approval.tickets} ${approval.tickets === 1 ? "ticket" : "tickets"}`;
+  const parts = Array.isArray(approval.models)
+    ? approval.models
+        .filter((m) => m && typeof m.count === "number" && m.count > 0 && m.difficulty)
+        .map((m) => `${m.count} ${m.difficulty}${m.model ? ` (${m.model})` : ""}`)
+    : [];
+  return parts.length > 0 ? `${head} · ${parts.join(", ")}` : head;
+}
+
 // '45s', '4m', '1h 5m', '' when unknown.
 export function durationText(ms) {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
