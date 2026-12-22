@@ -42,8 +42,21 @@ vi.mock("gpui-base", async () => {
     v_flex: make,
     h_flex: make,
     Button: { new: buttonElement },
-    InputState: { new: make },
-    Input: { new: make },
+    InputState: {
+      new: () => {
+        let value = "";
+        const handlers: Record<string, (e: unknown, cx: unknown) => void> = {};
+        return {
+          value: () => value,
+          set_value: (v: string) => { value = v; },
+          set_step: () => {},
+          set_min: () => {},
+          on: (name: string, fn: (e: unknown, cx: unknown) => void) => { handlers[name] = fn; },
+          emit: (name: string, c: unknown) => handlers[name]?.({}, c),
+        };
+      },
+    },
+    Input: { new: (state: unknown) => element("Input").state(state) },
     NumberInput: { new: make },
     Select: { new: (id: string) => element("Select").id(id) },
     Popup: { new: (_id: string, trigger: unknown) => element("Popup").child(trigger) },
@@ -260,6 +273,7 @@ describe("icons, tooltips and readable text", () => {
   it("draws SVG icons instead of arrow, refresh or remove text glyphs", () => {
     const panel = makeRichPanel();
     panel.openSelect = "idleAction";
+    panel.editingModel = "low";
     const openTree = panel.render(cx());
     panel.collapsed = { plans: true, costs: true, models: true, local: true };
     panel.ticketsOpen = false;
@@ -286,6 +300,9 @@ describe("icons, tooltips and readable text", () => {
 
   it("gives every icon-only control a tooltip and an accessibility label, and explains billing, ctx and +?", () => {
     const panel = makeRichPanel();
+    panel.editingModel = "medium";
+    const mediumTree = panel.render(cx());
+    panel.editingModel = "low";
     const tree = panel.render(cx());
 
     const iconButtons = buttons(tree).filter((b) => {
@@ -308,7 +325,7 @@ describe("icons, tooltips and readable text", () => {
     expect(byId(tree, "rm-qwen").calls.tooltip).toEqual(["Remove qwen"]);
 
     expect(byId(tree, "bill-low").calls.tooltip).toEqual(["Billed per API token. Click for subscription ($0)"]);
-    expect(byId(tree, "bill-medium").calls.tooltip).toEqual(["Billed as subscription ($0). Click for API token billing"]);
+    expect(byId(mediumTree, "bill-medium").calls.tooltip).toEqual(["Billed as subscription ($0). Click for API token billing"]);
 
     expect(byId(tree, "ctx-pill").calls.tooltip?.[0]).toMatch(/45,000 tokens.*warm/);
     panel.data.sessionContext = { contextTokens: 12000, warm: false, idleMinutes: 9 };
@@ -326,6 +343,7 @@ describe("icons, tooltips and readable text", () => {
 
   it("uses t.muted instead of t.dim for informational text while keeping t.dim for disabled controls and icons", () => {
     const panel = makeRichPanel();
+    panel.editingModel = "low";
     panel.openSelect = "am:low";
     const tree = panel.render(cx());
     const nodes = collectAllNodes(tree);
@@ -618,5 +636,340 @@ describe("bounded agent strip and honest quick actions", () => {
     expect(byId(approvedTree, "qa-approve")).toBeUndefined();
     expect(byId(approvedTree, "qa-build")).toBeTruthy();
     expect(byId(approvedTree, "cockpit-approval")).toBeUndefined();
+  });
+});
+
+describe("compact models section", () => {
+  const panelFor = () => {
+    const panel = makeRichPanel();
+    panel.syncInputs();
+    const writes = vi.spyOn(panel, "mutate").mockImplementation((key: any) => { panel.busy.add(key); });
+    return { panel, writes };
+  };
+  const inputs = (tree: any, id: string) => findAll(byId(tree, id), (n) => n.calls.text_size?.[0] === 12 && n.calls.h?.[0] === 26);
+  const dropdowns = (tree: any) => findAll(tree, (n) => n.kind === "Select").map((n) => n.calls.id[0]);
+  const click = (panel: any, id: string) => byId(panel.render(cx()), id).calls.on_click[0](null, cx());
+
+  it("draws one summary line per role and no inputs or dropdowns while all are closed", () => {
+    const { panel } = panelFor();
+    const tree = panel.render(cx());
+    const summaries = { low: "claude · sonnet", medium: "codex · (agent default)", high: "Pi · anthropic/claude-sonnet", review: "local · qwen", advisor: "follows review" };
+    for (const [key, text] of Object.entries(summaries)) {
+      const row = byId(tree, `model-${key}`);
+      expect(collectTexts(row)).toEqual([key, text, key === "low" ? "user" : "default"]);
+      expect(buttons(row).map((b) => b.calls.id[0])).toEqual([`model-head-${key}`]);
+      expect(inputs(tree, `model-${key}`)).toHaveLength(0);
+    }
+    expect(dropdowns(tree).filter((id) => /:/.test(id))).toEqual([]);
+  });
+
+  it("keeps one editor open at a time, keeps it across a refresh, and closes its dropdown", () => {
+    const { panel } = panelFor();
+    click(panel, "model-head-low");
+    panel.openSelect = "am:low";
+    click(panel, "model-head-medium");
+    panel.syncInputs();
+    const tree = panel.render(cx());
+    expect(panel.openSelect).toBeNull();
+    expect(byId(tree, "model-editor-low")).toBeUndefined();
+    expect(byId(tree, "model-editor-medium")).toBeTruthy();
+    click(panel, "model-head-medium");
+    expect(byId(panel.render(cx()), "model-editor-medium")).toBeUndefined();
+  });
+
+  it("puts the advisor's hint inside its editor", () => {
+    const { panel } = panelFor();
+    expect(collectTexts(panel.render(cx())).join(" ")).not.toContain("Not set: second opinions");
+    click(panel, "model-head-advisor");
+    expect(collectTexts(byId(panel.render(cx()), "model-editor-advisor")).join(" ")).toContain("Not set: second opinions");
+  });
+
+  it("shows the text field for an id outside the catalog, else behind 'Type an id', and saves what is typed", () => {
+    const { panel, writes } = panelFor();
+    click(panel, "model-head-low");
+    expect(inputs(panel.render(cx()), "model-low")).toHaveLength(0);
+    click(panel, "type-low");
+    expect(inputs(panel.render(cx()), "model-low")).toHaveLength(1);
+
+    click(panel, "model-head-low");
+    panel.data.models.low.agentModel = "my-own-model";
+    panel.syncInputs();
+    click(panel, "model-head-low");
+    expect(inputs(panel.render(cx()), "model-low")).toHaveLength(1);
+    panel.inputs["am:low"].state.set_value("another-model");
+    panel.inputs["am:low"].state.emit("submit", cx());
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect((writes.mock.calls[0]![1] as any)("/repo", "sha")).toContain("agent:claude/another-model");
+  });
+
+  it("does not write an unedited focused field back over a newer saved id", () => {
+    for (const blur of [true, false]) {
+      const { panel, writes } = panelFor();
+      click(panel, "model-head-low");
+      const slot = panel.inputs["am:low"];
+      slot.state.emit("focus", cx());
+      panel.data.models.low = { ...panel.data.models.low, agentModel: "newer", value: "agent:claude/newer" };
+      panel.syncInputs();
+      if (blur) slot.state.emit("blur", cx());
+      click(panel, "model-head-low");
+      slot.state.emit("blur", cx());
+      expect(writes).not.toHaveBeenCalled();
+      expect(slot.state.value()).toBe("newer");
+    }
+  });
+
+  it("shows the model id once in an open editor", () => {
+    const { panel } = panelFor();
+    const count = (key: string, id: string) => {
+      const row = byId(panel.render(cx()), `model-${key}`);
+      const texts = collectTexts(row).filter((s) => s.includes(id)).length;
+      return texts + findAll(row, (n) => n.kind === "Input" && n.calls.state[0].value().includes(id)).length;
+    };
+    const set = (key: string, patch: object) => {
+      panel.data.models[key] = { ...panel.data.models[key], ...patch };
+      panel.editingModel = null;
+      panel.inputs[`am:${key}`].synced = panel.inputs[`pi:${key}`].synced = null;
+      panel.syncInputs();
+      click(panel, `model-head-${key}`);
+    };
+    set("low", {});
+    expect(count("low", "sonnet")).toBe(1);
+    click(panel, "type-low");
+    expect(count("low", "sonnet")).toBe(1);
+    set("low", { agentModel: "my-own", value: "agent:claude/my-own" });
+    expect(count("low", "my-own")).toBe(1);
+    set("high", {});
+    expect(count("high", "anthropic/claude-sonnet")).toBe(1);
+    panel.catalog.piModels = [{ value: "anthropic/claude-sonnet" }];
+    expect(count("high", "anthropic/claude-sonnet")).toBe(1);
+    set("review", {});
+    expect(count("review", "qwen")).toBe(1);
+  });
+
+  it("saves typed text once on close, blurred or not, and follows saved values again", () => {
+    for (const blur of [true, false]) {
+      const { panel, writes } = panelFor();
+      click(panel, "model-head-low");
+      const slot = panel.inputs["am:low"];
+      slot.state.emit("focus", cx());
+      slot.state.set_value("typed");
+      panel.syncInputs();
+      expect(slot.state.value()).toBe("typed");
+      if (blur) slot.state.emit("blur", cx());
+      click(panel, "model-head-low");
+      slot.state.emit("blur", cx());
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(slot.focused).toBe(false);
+      panel.busy.clear();
+      panel.syncInputs(); // the write failed: the config still holds the old id
+      expect(slot.state.value()).toBe("sonnet");
+    }
+  });
+
+  // The real mutate over a CLI whose answers the test releases one by one.
+  const panelWithCli = () => {
+    const panel = makeRichPanel();
+    panel.syncInputs();
+    panel.clis.set("", { cli: ["node", "cli.mjs"] });
+    const written: string[] = [];
+    const answers: ((ok: boolean) => void)[] = [];
+    vi.spyOn(panel, "call").mockImplementation((args: any) => {
+      const value: string = args[args.indexOf("--value") + 1];
+      written.push(value);
+      return new Promise((resolve) => {
+        answers.push((ok) => {
+          const low = { ...panel.data.models.low, value, agentModel: value.split("/")[1] };
+          resolve(ok ? { ...panel.data, ok: true, models: { ...panel.data.models, low } } : { ok: false, error: "disk full" });
+        });
+      });
+    });
+    const live: any = { notify: vi.fn(), spawn: (fn: any) => void fn(live) };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const answer = async (ok: boolean) => {
+      await settle();
+      answers.shift()!(ok);
+      await settle();
+    };
+    const slot = panel.inputs["am:low"];
+    const type = (text: string) => { slot.state.emit("focus", live); slot.state.set_value(text); slot.state.emit("change", live); };
+    const head = () => byId(panel.render(live), "model-head-low").calls.on_click[0](null, live);
+    return { panel, written, answer, slot, type, head, live };
+  };
+
+  it("saves a correction typed after a write failed while the editor was closed", async () => {
+    for (const how of ["submit", "close"]) {
+      const { written, answer, slot, type, head, live } = panelWithCli();
+      head();
+      type("first");
+      head(); // closes, and saves
+      await answer(false);
+      expect(slot.state.value()).toBe("sonnet");
+      head();
+      type("second");
+      if (how === "submit") slot.state.emit("submit", live);
+      else head();
+      await answer(true);
+      expect(written).toEqual(["agent:claude/first", "agent:claude/second"]);
+    }
+  });
+
+  it("never sends a refused id again on blur or close, only on Enter or after a new edit", async () => {
+    for (const how of ["blur", "close", "enter", "retype"]) {
+      const { panel, written, answer, slot, type, head, live } = panelWithCli();
+      head();
+      type("first");
+      slot.state.emit("submit", live);
+      await answer(false); // refused while the field keeps the focus
+      expect(slot.state.value()).toBe("first");
+      // The refresh after a stale config brings a newer saved id.
+      panel.data.models.low = { ...panel.data.models.low, agentModel: "newer", value: "agent:claude/newer" };
+      panel.syncInputs();
+      if (how === "enter") slot.state.emit("submit", live);
+      if (how === "retype") { type("firs"); type("first"); }
+      if (how !== "close") slot.state.emit("blur", live);
+      head();
+      const again = how === "enter" || how === "retype";
+      if (again) await answer(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(written).toEqual(again ? ["agent:claude/first", "agent:claude/first"] : ["agent:claude/first"]);
+      expect(slot.state.value()).toBe(again ? "first" : "newer");
+    }
+  });
+
+  it("does not send an id again after its write on blur was refused and the field is only visited", async () => {
+    const { written, answer, slot, type, head, live } = panelWithCli();
+    head();
+    type("first");
+    slot.state.emit("blur", live);
+    await answer(false);
+    slot.state.emit("focus", live);
+    slot.state.emit("blur", live);
+    head();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(written).toEqual(["agent:claude/first"]);
+    expect(slot.state.value()).toBe("sonnet");
+  });
+
+  it("saves a typed id once when the kind is switched, blurred or not, and keeps the picked kind", async () => {
+    for (const blur of ["none", "before", "after"]) {
+      const { panel, written, answer, slot, type, head, live } = panelWithCli();
+      const pick = (kind: string) => byId(panel.render(live), `kind-low-${kind}`).calls.on_click[0](null, live);
+      head();
+      type("my-own");
+      if (blur === "before") slot.state.emit("blur", live);
+      pick("pi");
+      if (blur === "after") slot.state.emit("blur", live);
+      expect(slot.focused).toBe(false);
+      await answer(true);
+      expect(panel.draft.low).toEqual({ kind: "pi" });
+      head();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(written).toEqual(["agent:claude/my-own"]);
+      expect(panel.data.models.low.agentModel).toBe("my-own");
+      expect(slot.state.value()).toBe("my-own");
+    }
+  });
+
+  it("saves a typed Pi id when the role is switched back to its saved kind, and stays on the picked kind", async () => {
+    const { panel, written, live, head } = panelWithCli();
+    const pick = (kind: string) => byId(panel.render(live), `kind-low-${kind}`).calls.on_click[0](null, live);
+    head();
+    pick("pi");
+    const pi = panel.inputs["pi:low"];
+    pi.state.emit("focus", live);
+    pi.state.set_value("openai/gpt-x");
+    pick("agent");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(written).toEqual(["openai/gpt-x"]);
+    expect(panel.draft.low).toEqual({ kind: "agent" });
+  });
+
+  it("keeps a correction typed in a reopened editor when the earlier write fails under it", async () => {
+    const { written, answer, slot, type, head } = panelWithCli();
+    head();
+    type("first");
+    head();
+    head(); // reopened while the write is still running
+    type("second");
+    await answer(false);
+    expect(slot.state.value()).toBe("second");
+    head();
+    await answer(true);
+    expect(written).toEqual(["agent:claude/first", "agent:claude/second"]);
+  });
+
+  it("saves the old id typed again after a submit that kept the focus, also while that write runs", async () => {
+    for (const during of [false, true]) {
+      const { panel, written, answer, type, head, slot, live } = panelWithCli();
+      head();
+      type("other");
+      slot.state.emit("submit", live);
+      if (!during) await answer(true);
+      type("sonnet");
+      head();
+      if (during) await answer(true);
+      await answer(true);
+      expect(written).toEqual(["agent:claude/other", "agent:claude/sonnet"]);
+      expect(panel.data.models.low.agentModel).toBe("sonnet");
+      expect(slot.state.value()).toBe("sonnet");
+    }
+  });
+
+  it("never saves a typed id under another agent, and says so, when the role changes while typing", () => {
+    const changes = {
+      "codex · (agent default)": { kind: "agent", agent: "codex", agentModel: "", value: "agent:codex" },
+      "Pi · anthropic/claude-sonnet": { kind: "pi", agent: undefined, agentModel: undefined, value: "anthropic/claude-sonnet" },
+    };
+    for (const [now, row] of Object.entries(changes)) {
+      for (const blur of [true, false]) {
+        const { panel, writes } = panelFor();
+        click(panel, "model-head-low");
+        const slot = panel.inputs["am:low"];
+        slot.state.emit("focus", cx());
+        slot.state.set_value("typed");
+        panel.data.models.low = { ...panel.data.models.low, ...row };
+        panel.syncInputs();
+        if (blur) slot.state.emit("blur", cx());
+        click(panel, "model-head-low");
+        expect(writes).not.toHaveBeenCalled();
+        expect(panel.notes["m:low"]).toMatchObject({ kind: "warn", text: `"typed" was not saved: this role was changed to ${now} while you typed.` });
+        expect(slot.state.value()).toBe("");
+        // The next edit belongs to the new owner.
+        expect(slot.owner).toBe(row.kind === "agent" ? "agent:codex" : "pi");
+      }
+    }
+  });
+
+  it("saves under the new agent after the person switched it here", async () => {
+    const { panel, written, answer, slot, type, head } = panelWithCli();
+    head();
+    panel.saveModel("low", "agent", { agent: "codex", agentModel: "" }, { notify: vi.fn(), spawn: (fn: any) => void fn({ notify: vi.fn() }) }, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    panel.data.models.low = { ...panel.data.models.low, agent: "codex" };
+    await answer(true);
+    expect(slot.owner).toBe("agent:codex");
+    type("gpt-x");
+    head();
+    await answer(true);
+    expect(written.at(-1)).toBe("agent:codex/gpt-x");
+  });
+
+  it("drops an open dropdown when the panel moves to another space", () => {
+    const { panel } = panelFor();
+    click(panel, "model-head-low");
+    panel.openSelect = "am:low";
+    panel.resetTargetState(false);
+    expect(panel.openSelect).toBeNull();
+    expect(panel.editingModel).toBeNull();
+  });
+
+  it("wraps the three presets in a row of their own and counts reviewers", () => {
+    const { panel } = panelFor();
+    const row = byId(panel.render(cx()), "rev-presets");
+    expect(row.calls.flex_wrap).toBeTruthy();
+    expect(row.kids.map((b: any) => b.calls.id[0])).toEqual(["rev-pre-0", "rev-pre-1", "rev-pre-2"]);
+    panel.data.reviewReviewers = [{ model: "agent:codex" }];
+    expect(byId(panel.render(cx()), "sec-head-models").calls.accessibility_label[0]).toContain("1 reviewer");
+    expect(byId(panel.render(cx()), "sec-head-models").calls.accessibility_label[0]).not.toContain("1 reviewers");
   });
 });

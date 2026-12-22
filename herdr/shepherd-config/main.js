@@ -43,10 +43,12 @@ import {
   loadResultStale,
   modelConfigKey,
   modelDataRow,
+  modelSummary,
   modelValue,
   numberText,
   parseResult,
   piModelItems,
+  plural,
   positive,
   ratio,
   remoteCliOutcome,
@@ -112,6 +114,8 @@ export default class ShepherdConfig extends View {
     this.busyCounts = new Map();    // note key -> active count (supports duplicate queued writes)
     this.pendingWrites = 0;         // only active mutations block refresh(), never catalog/detect probes
     this.draft = {};                // model key -> { kind }
+    this.editingModel = null;       // the one model role whose editor is open
+    this.typedModel = {};           // model key -> the free-text id field was asked for
     this.reviewerSource = "";       // reviewer picker: "agent:<name>", "pi" or "local"
     this.detected = null;
     this.detectedFor = null;
@@ -191,7 +195,9 @@ export default class ShepherdConfig extends View {
     const slot = (this.inputs[name] = { state, synced: "", focused: false });
     state.on("focus", () => { slot.focused = true; });
     state.on("blur", (_e, cx) => { slot.focused = false; if (!onSubmit) this.commit(name, cx); });
-    state.on("submit", (_e, cx) => (onSubmit ? onSubmit(cx) : this.commit(name, cx)));
+    state.on("submit", (_e, cx) => (onSubmit ? onSubmit(cx) : this.commit(name, cx, true)));
+    // Typing anything else makes a refused text an edit again, even when it is typed back.
+    state.on("change", () => { if (slot.state.value() !== slot.failed) slot.failed = null; });
   }
 
   text(name) {
@@ -203,20 +209,80 @@ export default class ShepherdConfig extends View {
     if (!slot || slot.focused || slot.synced === text) return;
     slot.state.set_value(text);
     slot.synced = text;
+    slot.tried = null;
+    slot.failed = null;
   }
 
   syncInputs() {
     const d = this.data;
     if (!d) return;
-    for (const k of MODEL_ROWS) {
-      const row = modelDataRow(d, k);
-      if (!row) continue;
-      this.follow(`pi:${k}`, row.kind === "pi" ? row.value : "");
-      this.follow(`am:${k}`, row.kind === "agent" ? (row.agentModel ?? "") : "");
-    }
+    for (const k of MODEL_ROWS) this.followModel(k);
     if (d.local.configured) this.follow("base", d.local.baseUrl);
     this.follow("taskUsd", numberText(d.budgets.taskUsd));
     this.follow("dailyUsd", numberText(d.budgets.dailyUsd));
+  }
+
+  // The text a model role's `pi:` or `am:` field shows for the saved config.
+  savedModelText(kind, row) {
+    if (kind === "pi") return row.kind === "pi" ? row.value : "";
+    return row.kind === "agent" ? (row.agentModel ?? "") : "";
+  }
+
+  followModel(key) {
+    const row = modelDataRow(this.data, key);
+    if (!row) return;
+    for (const kind of ["pi", "am"]) {
+      const name = `${kind}:${key}`;
+      this.follow(name, this.savedModelText(kind, row));
+      if (this.inputs[name] && !this.inputs[name].focused) this.inputs[name].owner = this.modelOwner(row);
+    }
+  }
+
+  // What a role runs on, without the model: text typed for one owner is never saved under another.
+  modelOwner(row) {
+    return row.kind === "agent" ? `agent:${row.agent}` : row.kind;
+  }
+
+  // The role was switched elsewhere while this field was being typed in: say so, and show what is saved now.
+  modelConflict(name, cx) {
+    const [kind, key] = name.split(":");
+    const row = modelDataRow(this.data, key);
+    const slot = this.inputs[name];
+    const text = this.text(name);
+    slot.synced = this.savedModelText(kind, row);
+    slot.state.set_value(slot.synced);
+    slot.tried = null;
+    slot.failed = null;
+    slot.owner = this.modelOwner(row);
+    this.note(`m:${key}`, "warn", `"${text}" was not saved: this role was changed to ${modelSummary(row)} while you typed.`, cx);
+  }
+
+  // An unmounted input may emit no blur, so its slot is let go by hand: the next follow() sets the saved value.
+  releaseModelFields(key) {
+    for (const name of [`pi:${key}`, `am:${key}`]) {
+      this.inputs[name].focused = false;
+      this.inputs[name].synced = null;
+    }
+  }
+
+  // The model writes ended, saved or refused: edits are measured against the config again. A focused field keeps its
+  // text, which may be newer typing. Text that was sent and is not what the config holds is marked `failed`: blur and
+  // closing leave it alone, only Enter sends it again.
+  settleModelFields(key) {
+    const row = modelDataRow(this.data, key);
+    if (!row) return;
+    for (const kind of ["pi", "am"]) {
+      const name = `${kind}:${key}`;
+      const slot = this.inputs[name];
+      if (!slot) continue;
+      const saved = this.savedModelText(kind, row);
+      if (slot.tried != null) slot.failed = this.text(name) === slot.tried && slot.tried !== saved ? slot.tried : null;
+      slot.tried = null;
+      if (!slot.focused) continue;
+      slot.synced = saved;
+      slot.owner = this.modelOwner(row);
+    }
+    this.followModel(key);
   }
 
   // ---- loading & discovery
@@ -256,6 +322,10 @@ export default class ShepherdConfig extends View {
   resetTargetState(machineChanged) {
     this.notes = {};
     this.draft = {};
+    this.editingModel = null;
+    this.openSelect = null;
+    this.typedModel = {};
+    for (const k of MODEL_ROWS) this.releaseModelFields(k);
     this.clearReviewerPick();
     this.detected = null;
     this.detectedFor = null;
@@ -735,6 +805,7 @@ export default class ShepherdConfig extends View {
         }
       } finally {
         finishBusy();
+        if (noteKey.startsWith("m:") && !this.busy.has(noteKey) && sameTarget()) this.settleModelFields(noteKey.slice(2));
         cx.notify();
       }
     };
@@ -782,14 +853,32 @@ export default class ShepherdConfig extends View {
     } catch { /* ignore notification errors */ }
   }
 
-  commit(name, cx) {
+  // `retry` marks Enter: it sends a refused text again, which blur and closing never do.
+  commit(name, cx, retry = false) {
     const d = this.data;
     if (!d) return;
     const [kind, key] = name.split(":");
+    if (kind === "pi" || kind === "am") {
+      // Only an edit is saved: a focused field is not followed, so unedited text may be older than the config. A
+      // released field (synced null) was already dealt with when its editor closed.
+      // While a write is queued its text is the baseline: blur, submit and closing may all report it, and going back to
+      // the saved value is an edit.
+      const { synced, tried, failed } = this.inputs[name];
+      const baseline = this.busy.has(`m:${key}`) ? (tried ?? synced) : synced;
+      if (baseline === null || this.text(name) === baseline) return;
+      if (!retry && failed != null && this.text(name) === failed) return;
+      // A Pi id is complete by itself, so it still saves while the Pi field is the one shown.
+      const row = modelDataRow(d, key);
+      const shown = this.draft[key]?.kind ?? row?.kind;
+      if (row && this.inputs[name].owner !== this.modelOwner(row) && !(kind === "pi" && shown === "pi")) {
+        this.modelConflict(name, cx);
+        return;
+      }
+    }
     if (kind === "pi") this.saveModel(key, "pi", {}, cx);
     else if (kind === "am") {
       const row = modelDataRow(d, key);
-      if (row?.kind === "agent" && this.text(name) !== (row.agentModel ?? "")) {
+      if (row?.kind === "agent") {
         this.saveModel(key, "agent", { agent: row.agent }, cx);
       }
     } else if (name === "base") this.saveBase(cx);
@@ -807,13 +896,21 @@ export default class ShepherdConfig extends View {
       this.note(`m:${key}`, "err", r.error, cx);
       return;
     }
-    if (r.value === row.value && !(explicit && row.set === false)) {
+    // With a write queued, the row is not what the config will hold: the saved value must be written again.
+    if (r.value === row.value && !(explicit && row.set === false) && !this.busy.has(`m:${key}`)) {
       delete this.notes[`m:${key}`];
       cx.notify();
       return;
     }
+    const field = kind === "pi" ? `pi:${key}` : kind === "agent" ? `am:${key}` : null;
+    if (field) {
+      this.inputs[field].tried = this.text(field);
+      this.inputs[field].failed = null;
+    }
+    // A kind picked while this write runs is a newer choice, so it stays.
+    const draft = this.draft[key];
     this.mutate(`m:${key}`, (root, sha) => setArgv(root, modelConfigKey(key), r.value, sha), cx, () => {
-      delete this.draft[key];
+      if (this.draft[key] === draft) delete this.draft[key];
     });
   }
 
@@ -1030,6 +1127,7 @@ export default class ShepherdConfig extends View {
   }
 
   toggle(id, cx) {
+    if (id === "models" && !this.collapsed[id] && this.editingModel) this.closeModelEditor(this.editingModel, cx);
     this.collapsed[id] = !this.collapsed[id];
     try {
       localStorage.setItem("collapsed", JSON.stringify(this.collapsed));
@@ -1684,7 +1782,105 @@ export default class ShepherdConfig extends View {
 
   // ---- models
 
+  // Closing commits typed text as blur does (once), then lets the fields follow the saved values again.
+  closeModelEditor(key, cx) {
+    const row = modelDataRow(this.data, key);
+    if (row) {
+      const shown = this.draft[key]?.kind ?? row.kind;
+      for (const [name, kind] of [[`pi:${key}`, "pi"], [`am:${key}`, "agent"]]) {
+        // A field hidden because the role was switched elsewhere still holds what was typed: commit() reports it.
+        const slot = this.inputs[name];
+        if (shown !== kind && slot.owner === this.modelOwner(row)) continue;
+        this.commit(name, cx);
+      }
+    }
+    delete this.draft[key];
+    delete this.typedModel[key];
+    this.releaseModelFields(key);
+    if (!this.busy.has(`m:${key}`)) this.followModel(key);
+    if (this.openSelect?.split(":")[1] === key) this.openSelect = null;
+    if (this.editingModel === key) this.editingModel = null;
+    cx.notify();
+  }
+
+  // Switching kinds unmounts the shown field, which may emit no blur: what was typed there is saved first.
+  switchModelKind(key, id, cx) {
+    const row = modelDataRow(this.data, key);
+    const shown = this.draft[key]?.kind ?? row.kind;
+    if (id !== shown) {
+      const name = shown === "pi" ? `pi:${key}` : shown === "agent" ? `am:${key}` : null;
+      if (name) {
+        this.commit(name, cx);
+        this.inputs[name].focused = false;
+      }
+    }
+    // While a write runs the saved kind may be about to change, so the choice is kept even when it matches it.
+    if (id === row.kind && !this.busy.has(`m:${key}`)) delete this.draft[key];
+    else this.draft[key] = { kind: id };
+    cx.notify();
+  }
+
+  toggleModelEditor(key, cx) {
+    const open = this.editingModel;
+    if (open) this.closeModelEditor(open, cx);
+    if (open !== key) this.editingModel = key;
+    cx.notify();
+  }
+
+  // One summary line per role; the editor is drawn under the line of the one role being edited.
   modelRow(key, t) {
+    const row = modelDataRow(this.data, key);
+    const open = this.editingModel === key;
+    const summary = key === "advisor" && row.set === false ? "follows review" : modelSummary(row);
+    return v_flex()
+      .id(`model-${key}`)
+      .gap(4)
+      .child(
+        Button.new(`model-head-${key}`)
+          .accessibility_label(`${key}, ${summary}, ${row.source}, ${open ? "open" : "closed"}`)
+          .flex()
+          .flex_row()
+          .gap(6)
+          .py(2)
+          .items_center()
+          .rounded(4)
+          .border(1)
+          .border_color(NO_RING)
+          .cursor_pointer()
+          .focus((s) => s.border_color(t.foreground))
+          .hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.toggleModelEditor(key, cx))
+          .child(div().w(52).flex_none().font_semibold().text_size(12).child(key))
+          // An open editor shows the model itself, so its line leaves it out.
+          .child(div().flex_1().min_w(0).truncate().text_size(11).when(!open, (el) => el.tooltip(summary).child(summary)))
+          .child(div().flex_none().text_size(10).text_color(row.source === "project" ? t.working : t.muted).child(row.source))
+          .child(this.icon(open ? "chevron-down" : "chevron-right", 12, t.dim)),
+      )
+      .when(open, (el) => el.child(this.modelEditor(key, t)))
+      .when(!!row.problem, (el) => el.child(div().text_size(11).text_color(t.blocked).child(row.problem)))
+      .child(this.noteLine(`m:${key}`, t));
+  }
+
+  // The free-text id field, or the button that asks for it. It is drawn unasked when the dropdown cannot offer the
+  // saved id, and stays while it is focused or holds unsaved text, so a refresh never takes typing away.
+  typedIdShown(key, name, unlisted) {
+    const row = modelDataRow(this.data, key);
+    return this.typedModel[key] || unlisted || this.inputs[name].focused || this.text(name) !== this.savedModelText(name.split(":")[0], row);
+  }
+
+  typedIdField(key, name, shown, t, busy) {
+    if (shown) return this.input(name, t, busy);
+    return h_flex().child(
+      this.button(`type-${key}`, "Type an id", t, {
+        onClick: (_e, cx) => {
+          this.typedModel[key] = true;
+          cx.notify();
+        },
+      }),
+    );
+  }
+
+  modelEditor(key, t) {
     const d = this.data;
     const row = modelDataRow(d, key);
     const kind = this.draft[key]?.kind ?? row.kind;
@@ -1696,26 +1892,33 @@ export default class ShepherdConfig extends View {
       const split = splitThinking(row.kind === "pi" ? row.value : this.text(`pi:${key}`));
       const piOptions = piModelItems(this.catalog?.piModels);
       const thinkOptions = THINKING_LEVELS.map((lvl) => ({ value: lvl, label: lvl === "default" ? "thinking: default" : `thinking: ${lvl}` }));
+      const savedBase = row.kind === "pi" ? splitThinking(row.value).base : "";
+      const unlisted = piOptions.length === 0 || (!!savedBase && !piOptions.some((o) => o.value === savedBase));
+      // The id shows once: in the field when that is drawn, else on the dropdown.
+      const typed = this.typedIdShown(key, `pi:${key}`, unlisted);
       editor = v_flex()
         .gap(4)
-        .when(piOptions.length > 0, (el) =>
-          el.child(
-            this.selectDropdown(`pi:${key}`, split.base || "Pick Pi model…", piOptions, split.base, t, {
-              disabled: busy,
-              onSelect: (val, cx) => {
-                const full = withThinking(val, split.thinking);
-                this.inputs[`pi:${key}`].state.set_value(full);
-                this.inputs[`pi:${key}`].synced = full;
-                this.saveModel(key, "pi", { piText: full }, cx, true);
-              },
-            }),
-          ),
-        )
         .child(
           h_flex()
             .gap(4)
             .items_center()
-            .child(div().flex_1().child(this.input(`pi:${key}`, t, busy)))
+            .child(
+              div()
+                .flex_1()
+                .when(piOptions.length > 0, (el) =>
+                  el.child(
+                    this.selectDropdown(`pi:${key}`, (!typed && split.base) || "Pick Pi model…", piOptions, split.base, t, {
+                      disabled: busy,
+                      onSelect: (val, cx) => {
+                        const full = withThinking(val, split.thinking);
+                        this.inputs[`pi:${key}`].state.set_value(full);
+                        this.inputs[`pi:${key}`].synced = full;
+                        this.saveModel(key, "pi", { piText: full }, cx, true);
+                      },
+                    }),
+                  ),
+                ),
+            )
             .child(
               div()
                 .w(116)
@@ -1733,7 +1936,8 @@ export default class ShepherdConfig extends View {
                   }),
                 ),
             ),
-        );
+        )
+        .child(this.typedIdField(key, `pi:${key}`, typed, t, busy));
     } else if (kind === "local") {
       const ids = d.local.models.map((m) => m.id);
       const localItems = d.local.models.map((m) => ({ value: m.id, label: m.id, sub: `${ctxText(m.contextWindow)} context` }));
@@ -1756,6 +1960,10 @@ export default class ShepherdConfig extends View {
       const agentItems = d.agents.map((name) => this.agentItem(name, t));
       const catEntry = selectedAgent ? this.catalog?.agents?.[selectedAgent] : undefined;
       const modelOptions = agentModelItems(catEntry?.models).map((item) => ({ ...item, badgeColor: t.done }));
+      const savedModel = row.kind === "agent" ? (row.agentModel ?? "") : "";
+      const unlisted = !catEntry?.models?.length || (!!savedModel && !modelOptions.some((o) => o.value === savedModel));
+
+      const typed = !!selectedAgent && this.typedIdShown(key, `am:${key}`, unlisted);
 
       editor = v_flex()
         .gap(4)
@@ -1807,7 +2015,7 @@ export default class ShepherdConfig extends View {
                     .child(
                       this.selectDropdown(
                         `am:${key}`,
-                        row.kind === "agent" && row.agentModel ? row.agentModel : "Pick model (or type below)…",
+                        !typed && savedModel ? savedModel : "Pick model…",
                         modelOptions,
                         row.kind === "agent" ? (row.agentModel ?? "") : "",
                         t,
@@ -1833,7 +2041,7 @@ export default class ShepherdConfig extends View {
                   }),
                 ),
             )
-            .child(this.input(`am:${key}`, t, busy)),
+            .when(!!selectedAgent, (field) => field.child(this.typedIdField(key, `am:${key}`, typed, t, busy))),
         )
         .when(!supportsModelFlag, (el) =>
           el.child(div().text_size(10).text_color(t.muted).child(`${selectedAgent} does not accept a model flag.`)),
@@ -1842,39 +2050,38 @@ export default class ShepherdConfig extends View {
 
     const what = kind === "pi" ? "a model" : kind === "local" ? "a local model" : "an agent";
     return v_flex()
-      .id(`model-${key}`)
+      .id(`model-editor-${key}`)
       .gap(4)
       .child(
         h_flex()
-          .gap(6)
-          .items_center()
-          .child(div().w(52).font_semibold().text_size(12).child(key))
-          .child(
-            h_flex()
-              .gap(3)
-              .children(
-                KINDS.map(([id, label]) =>
-                  this.button(`kind-${key}-${id}`, label, t, {
-                    selected: kind === id,
-                    disabled: false,
-                    onClick: (_e, cx) => {
-                      if (id === row.kind) delete this.draft[key];
-                      else this.draft[key] = { kind: id };
-                      cx.notify();
-                    },
-                  }),
-                ),
-              ),
-          )
-          .child(div().flex_1())
-          .when(row.source !== "default", (el) =>
-            el.child(div().text_size(10).text_color(row.source === "project" ? t.working : t.muted).child(row.source)),
+          .gap(3)
+          .children(
+            KINDS.map(([id, label]) =>
+              this.button(`kind-${key}-${id}`, label, t, {
+                selected: kind === id,
+                disabled: false,
+                onClick: (_e, cx) => this.switchModelKind(key, id, cx),
+              }),
+            ),
           ),
       )
       .child(editor)
       .when(unsaved, (el) => el.child(div().text_size(11).text_color(t.muted).child(`Saved: ${row.value}. Choose ${what} to change it.`)))
-      .when(!!row.problem, (el) => el.child(div().text_size(11).text_color(t.blocked).child(row.problem)))
-      .child(this.noteLine(`m:${key}`, t));
+      .when(key === "advisor" && !row.set, (el) => el.child(div().text_size(11).text_color(t.muted).child("Not set: second opinions follow the review model.")))
+      .when(key === "advisor" && row.set && !row.shadowedByProject, (el) =>
+        el.child(
+          h_flex().child(
+            this.button("advisor-reset", "Follow review model", t, {
+              selected: false,
+              disabled: busy,
+              onClick: (_e, cx) => {
+                delete this.draft.advisor;
+                this.mutate("m:advisor", (root, sha) => setArgv(root, "advisor.model", "", sha), cx);
+              },
+            }),
+          ),
+        ),
+      );
   }
 
   reviewersBlock(t) {
@@ -1886,12 +2093,12 @@ export default class ShepherdConfig extends View {
       .pt(6)
       .border_t(1)
       .border_color(t.border)
+      .child(div().text_size(11).font_semibold().child("Reviewers for /review"))
       .child(
         h_flex()
+          .id("rev-presets")
+          .flex_wrap()
           .gap(4)
-          .items_center()
-          .child(div().text_size(10).text_color(t.muted).child("MULTI-MODEL /REVIEW PANEL"))
-          .child(div().flex_1())
           .children(
             REVIEWER_PRESETS.map((p, idx) =>
               this.button(`rev-pre-${idx}`, p.label, t, {
@@ -1926,7 +2133,7 @@ export default class ShepherdConfig extends View {
               v_flex()
                 .flex_1()
                 .min_w(0)
-                .child(div().truncate().text_size(11).child(rev.name ? `${rev.name} (${rev.model})` : rev.model))
+                .child(div().truncate().text_size(11).tooltip(rev.model).child(rev.name ? `${rev.name} (${modelSummary(rev.model)})` : modelSummary(rev.model)))
                 .when(!!rev.focus, (e) => e.child(div().truncate().text_size(10).text_color(t.muted).child(rev.focus))),
             )
             .child(
@@ -2007,33 +2214,16 @@ export default class ShepherdConfig extends View {
   }
 
   advisorBlock(t) {
-    const d = this.data;
-    const row = d.advisor;
+    const row = this.data.advisor;
     if (!row) return div();
-    const busy = this.busy.has("m:advisor");
     return v_flex()
       .gap(4)
       .pt(6)
       .border_t(1)
       .border_color(t.border)
       .child(this.modelRow("advisor", t))
-      .when(!row.set, (el) => el.child(div().text_size(11).text_color(t.muted).child("Not set: second opinions follow the review model.")))
       .when(row.shadowedByProject, (el) =>
         el.child(div().text_size(11).text_color(t.working).child("This project's config sets advisor: it replaces the whole section, so changes here are saved to your user file but do not apply in this project.")),
-      )
-      .when(row.set && !row.shadowedByProject, (el) =>
-        el.child(
-          h_flex().child(
-            this.button("advisor-reset", "Follow review model", t, {
-              selected: false,
-              disabled: busy,
-              onClick: (_e, cx) => {
-                delete this.draft.advisor;
-                this.mutate("m:advisor", (root, sha) => setArgv(root, "advisor.model", "", sha), cx);
-              },
-            }),
-          ),
-        ),
       );
   }
 
@@ -2377,7 +2567,7 @@ export default class ShepherdConfig extends View {
     const open = d.plans.filter((p) => !p.closed).length;
     const current = d.plans.find((p) => p.active && !p.closed);
     const summaries = {
-      models: { text: (d.reviewReviewers?.length ?? 0) > 0 ? `${d.reviewReviewers.length} reviewers` : "" },
+      models: { text: (d.reviewReviewers?.length ?? 0) > 0 ? plural(d.reviewReviewers.length, "reviewer") : "" },
       local: this.localStatus(t),
       plans: { text: current ? `${current.name}${open > 1 ? ` · ${open} open` : ""}` : `${open} open` },
       costs: {

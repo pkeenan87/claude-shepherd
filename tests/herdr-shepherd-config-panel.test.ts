@@ -472,3 +472,16 @@ describe("panel click-time writes and stale loads (ticket 03)", () => {
     });
   });
 });
+
+describe("model summaries and counts", () => {
+  it("sums up a model role or reviewer string in one line", async () => {
+    const { modelSummary, plural } = (await import(pathToFileURL(path.join(__dirname, "..", "herdr", "shepherd-config", "lib.js")).href)) as any;
+    expect(modelSummary("agent:agy/gemini-4-neon-high")).toBe("agy · gemini-4-neon-high");
+    expect(modelSummary("agent:codex")).toBe("codex · (agent default)");
+    expect(modelSummary("local/qwen")).toBe("local · qwen");
+    expect(modelSummary({ kind: "pi", value: "anthropic/x" })).toBe("Pi · anthropic/x");
+    expect(modelSummary({ kind: "local", id: "" })).toBe("(agent default)");
+    expect(plural(1, "reviewer")).toBe("1 reviewer");
+    expect(plural(2, "reviewer")).toBe("2 reviewers");
+  });
+});

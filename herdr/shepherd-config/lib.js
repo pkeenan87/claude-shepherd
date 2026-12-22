@@ -65,6 +65,24 @@ export function modelDataRow(data, key) {
   return key === "advisor" ? data?.advisor : data?.models?.[key];
 }
 
+// A model role's row, or a model string such as a reviewer's, in one short line.
+export function modelSummary(row) {
+  if (typeof row === "string") {
+    const agent = /^agent:([^/]+)(?:\/(.*))?$/.exec(row);
+    if (agent) return modelSummary({ kind: "agent", agent: agent[1], agentModel: agent[2] });
+    if (row.startsWith("local/")) return modelSummary({ kind: "local", id: row.slice("local/".length) });
+    return modelSummary({ kind: "pi", value: row });
+  }
+  if (row?.kind === "agent" && row.agent) return `${row.agent} · ${row.agentModel || "(agent default)"}`;
+  if (row?.kind === "local" && row.id) return `local · ${row.id}`;
+  if (row?.kind === "pi" && row.value) return `Pi · ${row.value}`;
+  return "(agent default)";
+}
+
+export function plural(n, one, many = one + "s") {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 // The model dropdown items of an agent, from its catalog models; `value` is the bare model id.
 export function agentModelItems(models) {
   return [
