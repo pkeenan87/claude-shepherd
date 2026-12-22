@@ -195,6 +195,12 @@ describe("unified agent model discovery & Herdr panel helpers", () => {
     expect(bad.agents.codex!.source).toBe("unavailable");
     expect(bad.agents.codex!.models.map((m) => m.id)).toContain("gpt-6.2-sol");
     expect(bad.agents.codex!.models.map((m) => m.id)).not.toContain("o4-mini");
+    expect(bad.agents.codex!.missing).toBeUndefined();
+
+    // A CLI that is not installed is told apart from a failed probe, from the cache too.
+    const bare = mkdtempSync(path.join(tmpdir(), "shep-models-codex-"));
+    const run = async () => { throw Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }); };
+    for (let i = 0; i < 2; i += 1) expect((await discoverAgentModels({ agent: "codex", home: bare, run })).agents.codex).toMatchObject({ source: "unavailable", missing: true });
   });
 
   it("supports shepherd-config set for review.reviewers, budgets.idleAction, and agents.<name>.billing", () => {

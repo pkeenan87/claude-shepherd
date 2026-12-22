@@ -65,6 +65,24 @@ export function modelDataRow(data, key) {
   return key === "advisor" ? data?.advisor : data?.models?.[key];
 }
 
+// A model role's row, or a model string such as a reviewer's, in one short line.
+export function modelSummary(row) {
+  if (typeof row === "string") {
+    const agent = /^agent:([^/]+)(?:\/(.*))?$/.exec(row);
+    if (agent) return modelSummary({ kind: "agent", agent: agent[1], agentModel: agent[2] });
+    if (row.startsWith("local/")) return modelSummary({ kind: "local", id: row.slice("local/".length) });
+    return modelSummary({ kind: "pi", value: row });
+  }
+  if (row?.kind === "agent" && row.agent) return `${row.agent} · ${row.agentModel || "(agent default)"}`;
+  if (row?.kind === "local" && row.id) return `local · ${row.id}`;
+  if (row?.kind === "pi" && row.value) return `Pi · ${row.value}`;
+  return "(agent default)";
+}
+
+export function plural(n, one, many = one + "s") {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 // The model dropdown items of an agent, from its catalog models; `value` is the bare model id.
 export function agentModelItems(models) {
   return [
@@ -150,6 +168,56 @@ export function formatCtxPill(ctx) {
 export function ticketsText(plan) {
   const failed = plan.ticketsFailed > 0 ? ", " + plan.ticketsFailed + " failed" : "";
   return plan.ticketsDone + "/" + plan.ticketsTotal + " tickets" + failed;
+}
+
+// 'Approves v2: 6 tickets · 1 low (agent:agy/...), 4 medium (...), 1 high (...)', or '' when absent.
+export function approvalText(approval) {
+  if (!approval || typeof approval !== "object") return "";
+  if (typeof approval.version !== "number" || !Number.isFinite(approval.version)) return "";
+  if (typeof approval.tickets !== "number" || !Number.isFinite(approval.tickets)) return "";
+  const head = `Approves v${approval.version}: ${approval.tickets} ${approval.tickets === 1 ? "ticket" : "tickets"}`;
+  const parts = Array.isArray(approval.models)
+    ? approval.models
+        .filter((m) => m && typeof m.count === "number" && m.count > 0 && m.difficulty)
+        .map((m) => `${m.count} ${m.difficulty}${m.model ? ` (${m.model})` : ""}`)
+    : [];
+  return parts.length > 0 ? `${head} · ${parts.join(", ")}` : head;
+}
+
+// '45s', '4m', '1h 5m', '' when unknown.
+export function durationText(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec}s`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}m`;
+  const h = Math.floor(min / 60);
+  const rem = min % 60;
+  return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+}
+
+// 'done', 'failed', 'pending', and for in-progress 'running' while a build is live, else 'stopped'.
+export function ticketStatusText(status, live = false) {
+  if (status === "in-progress") return live ? "running" : "stopped";
+  return status || "pending";
+}
+
+// Status, elapsed time and cost for one expanded ticket row, e.g. 'failed · 4m · $1.18'.
+export function ticketMeta(tk, live = false) {
+  if (!tk) return "";
+  const status = ticketStatusText(tk.status, live);
+  const dur = durationText(tk.elapsedMs);
+  let cost = "";
+  if (tk.costUsd === null || (typeof tk.costUsd === "number" && !Number.isFinite(tk.costUsd))) {
+    cost = "cost unknown";
+  } else if (tk.notMetered && !tk.costUsd) {
+    cost = "subscription";
+  } else if (typeof tk.costUsd === "number") {
+    if (!(tk.status === "in-progress" && tk.costUsd === 0)) {
+      cost = fmtUsd(tk.costUsd);
+    }
+  }
+  return [status, dur, cost].filter(Boolean).join(" · ");
 }
 
 /** Filters Herdr `terminals()` to live shepherd sub-agents (carrying any `shepherd.*` label). */

@@ -108,17 +108,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path36) {
-      const ctrl = callVisitor(key, node, visitor, path36);
+    function visit_(key, node, visitor, path37) {
+      const ctrl = callVisitor(key, node, visitor, path37);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path36, ctrl);
-        return visit_(key, ctrl, visitor, path36);
+        replaceNode(key, path37, ctrl);
+        return visit_(key, ctrl, visitor, path37);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path36 = Object.freeze(path36.concat(node));
+          path37 = Object.freeze(path37.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path36);
+            const ci = visit_(i, node.items[i], visitor, path37);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -129,13 +129,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path36 = Object.freeze(path36.concat(node));
-          const ck = visit_("key", node.key, visitor, path36);
+          path37 = Object.freeze(path37.concat(node));
+          const ck = visit_("key", node.key, visitor, path37);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path36);
+          const cv = visit_("value", node.value, visitor, path37);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -156,17 +156,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path36) {
-      const ctrl = await callVisitor(key, node, visitor, path36);
+    async function visitAsync_(key, node, visitor, path37) {
+      const ctrl = await callVisitor(key, node, visitor, path37);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path36, ctrl);
-        return visitAsync_(key, ctrl, visitor, path36);
+        replaceNode(key, path37, ctrl);
+        return visitAsync_(key, ctrl, visitor, path37);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path36 = Object.freeze(path36.concat(node));
+          path37 = Object.freeze(path37.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path36);
+            const ci = await visitAsync_(i, node.items[i], visitor, path37);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -177,13 +177,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path36 = Object.freeze(path36.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path36);
+          path37 = Object.freeze(path37.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path37);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path36);
+          const cv = await visitAsync_("value", node.value, visitor, path37);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -210,23 +210,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node, visitor, path36) {
+    function callVisitor(key, node, visitor, path37) {
       if (typeof visitor === "function")
-        return visitor(key, node, path36);
+        return visitor(key, node, path37);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path36);
+        return visitor.Map?.(key, node, path37);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path36);
+        return visitor.Seq?.(key, node, path37);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path36);
+        return visitor.Pair?.(key, node, path37);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path36);
+        return visitor.Scalar?.(key, node, path37);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path36);
+        return visitor.Alias?.(key, node, path37);
       return void 0;
     }
-    function replaceNode(key, path36, node) {
-      const parent = path36[path36.length - 1];
+    function replaceNode(key, path37, node) {
+      const parent = path37[path37.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -838,10 +838,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path36, value) {
+    function collectionFromPath(schema, path37, value) {
       let v = value;
-      for (let i = path36.length - 1; i >= 0; --i) {
-        const k = path36[i];
+      for (let i = path37.length - 1; i >= 0; --i) {
+        const k = path37[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -860,7 +860,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path36) => path36 == null || typeof path36 === "object" && !!path36[Symbol.iterator]().next().done;
+    var isEmptyPath = (path37) => path37 == null || typeof path37 === "object" && !!path37[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -890,11 +890,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path36, value) {
-        if (isEmptyPath(path36))
+      addIn(path37, value) {
+        if (isEmptyPath(path37))
           this.add(value);
         else {
-          const [key, ...rest] = path36;
+          const [key, ...rest] = path37;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -908,8 +908,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path36) {
-        const [key, ...rest] = path36;
+      deleteIn(path37) {
+        const [key, ...rest] = path37;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -923,8 +923,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path36, keepScalar) {
-        const [key, ...rest] = path36;
+      getIn(path37, keepScalar) {
+        const [key, ...rest] = path37;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -942,8 +942,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path36) {
-        const [key, ...rest] = path36;
+      hasIn(path37) {
+        const [key, ...rest] = path37;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -953,8 +953,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path36, value) {
-        const [key, ...rest] = path36;
+      setIn(path37, value) {
+        const [key, ...rest] = path37;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3469,9 +3469,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path36, value) {
+      addIn(path37, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path36, value);
+          this.contents.addIn(path37, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3546,14 +3546,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path36) {
-        if (Collection.isEmptyPath(path36)) {
+      deleteIn(path37) {
+        if (Collection.isEmptyPath(path37)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path36) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path37) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3568,10 +3568,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path36, keepScalar) {
-        if (Collection.isEmptyPath(path36))
+      getIn(path37, keepScalar) {
+        if (Collection.isEmptyPath(path37))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path36, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path37, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3582,10 +3582,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path36) {
-        if (Collection.isEmptyPath(path36))
+      hasIn(path37) {
+        if (Collection.isEmptyPath(path37))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path36) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path37) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3602,13 +3602,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path36, value) {
-        if (Collection.isEmptyPath(path36)) {
+      setIn(path37, value) {
+        if (Collection.isEmptyPath(path37)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path36), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path37), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path36, value);
+          this.contents.setIn(path37, value);
         }
       }
       /**
@@ -5569,9 +5569,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path36) => {
+    visit.itemAtPath = (cst, path37) => {
       let item = cst;
-      for (const [field, index] of path36) {
+      for (const [field, index] of path37) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5580,23 +5580,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path36) => {
-      const parent = visit.itemAtPath(cst, path36.slice(0, -1));
-      const field = path36[path36.length - 1][0];
+    visit.parentCollection = (cst, path37) => {
+      const parent = visit.itemAtPath(cst, path37.slice(0, -1));
+      const field = path37[path37.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path36, item, visitor) {
-      let ctrl = visitor(item, path36);
+    function _visit(path37, item, visitor) {
+      let ctrl = visitor(item, path37);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path36.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path37.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5607,10 +5607,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path36);
+            ctrl = ctrl(item, path37);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path36) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path37) : ctrl;
     }
     exports.visit = visit;
   }
@@ -7363,9 +7363,9 @@ var require_dist = __commonJS({
 
 // src/cli/shepherd.ts
 import { execFile as execFile5 } from "node:child_process";
-import { chmodSync as chmodSync4, closeSync as closeSync2, copyFileSync as copyFileSync5, existsSync as existsSync23, fstatSync, mkdirSync as mkdirSync14, openSync as openSync2, writeFileSync as writeFileSync4, readdirSync as readdirSync10, readFileSync as readFileSync23, readSync as readSync2, realpathSync as realpathSync2, renameSync as renameSync4, statSync as statSync9 } from "node:fs";
+import { chmodSync as chmodSync4, closeSync as closeSync2, copyFileSync as copyFileSync5, existsSync as existsSync23, fstatSync, mkdirSync as mkdirSync14, openSync as openSync2, writeFileSync as writeFileSync4, readdirSync as readdirSync11, readFileSync as readFileSync23, readSync as readSync2, realpathSync as realpathSync3, renameSync as renameSync4, statSync as statSync9 } from "node:fs";
 import { homedir as homedir11 } from "node:os";
-import path35 from "node:path";
+import path36 from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 import { promisify as promisify4 } from "node:util";
 
@@ -8660,7 +8660,7 @@ var GitWorkspace = class {
     const add = await this.git([...safe, "add", "-A", "--", "."], cwd);
     if (add.code !== 0) throw new WorkflowError("GIT", add.stderr);
     if (skip.length > 0) {
-      const unstage = await this.git([...safe, "reset", "-q", "--", ...skip.map((path36) => `:(literal)${path36}`)], cwd);
+      const unstage = await this.git([...safe, "reset", "-q", "--", ...skip.map((path37) => `:(literal)${path37}`)], cwd);
       if (unstage.code !== 0) throw new WorkflowError("GIT", unstage.stderr);
     }
     const commit = await this.git([...safe, "commit", "--no-verify", "-m", message], cwd);
@@ -11704,9 +11704,9 @@ function waitProblem(waited, tab, minutes) {
   if (waited.status === "error") return `the program in tab ${tab} reported an error; look at the tab`;
   return void 0;
 }
-function withPath(argv, path36) {
-  if (!path36 || path36.includes("\n")) return argv;
-  const assignment = `PATH=${path36}`;
+function withPath(argv, path37) {
+  if (!path37 || path37.includes("\n")) return argv;
+  const assignment = `PATH=${path37}`;
   return argv[0] === "env" ? ["env", assignment, ...argv.slice(1)] : ["env", assignment, ...argv];
 }
 async function openTab(input) {
@@ -15918,6 +15918,63 @@ var Workflow = class {
   }
 };
 
+// src/session-notes.ts
+import { readdirSync as readdirSync9, realpathSync as realpathSync2 } from "node:fs";
+import path28 from "node:path";
+var repoSlug = (dir) => dir.replace(/[^A-Za-z0-9]/g, "-");
+function pathForms2(dir) {
+  const forms = /* @__PURE__ */ new Set([path28.resolve(dir)]);
+  try {
+    forms.add(realpathSync2(dir));
+  } catch {
+  }
+  return [...forms];
+}
+function belongsToRepo(note, commonRoots, slugs) {
+  if (typeof note.repo === "string" && note.repo.length > 0) {
+    return pathForms2(note.repo).some((form) => commonRoots.has(form));
+  }
+  if (typeof note.transcriptPath === "string" && note.transcriptPath.length > 0) {
+    return slugs.has(path28.basename(path28.dirname(note.transcriptPath)));
+  }
+  return false;
+}
+function latestRepoNote(shepherd, scope) {
+  const commonRoots = new Set(pathForms2(scope.commonRoot));
+  const slugs = new Set([...pathForms2(scope.commonRoot), ...pathForms2(scope.root)].map(repoSlug));
+  let best;
+  let bestTime = -Infinity;
+  try {
+    for (const name of readdirSync9(path28.join(shepherd, "sessions"))) {
+      if (!name.endsWith(".json") || name.endsWith(".pending.json") || name.endsWith(".compact.json")) continue;
+      const candidate = readJson(path28.join(shepherd, "sessions", name));
+      if (!candidate || !belongsToRepo(candidate, commonRoots, slugs)) continue;
+      const t = candidate.lastTurnEnd ? Date.parse(candidate.lastTurnEnd) : NaN;
+      if (Number.isFinite(t) && t > bestTime) {
+        bestTime = t;
+        best = candidate;
+      }
+    }
+  } catch {
+    return void 0;
+  }
+  return best;
+}
+function contextInfo(note, config, now) {
+  if (!note || typeof note.contextTokens !== "number" || note.contextTokens <= 0 || !note.lastTurnEnd) return void 0;
+  const ended = Date.parse(note.lastTurnEnd);
+  if (!Number.isFinite(ended)) return void 0;
+  const idleMs = Math.max(0, now.getTime() - ended);
+  if (idleMs > 24 * 60 * 6e4) return void 0;
+  const thresholdMs = Math.max(1, config.budgets.idleWarnMinutes || 5) * 6e4;
+  return {
+    contextTokens: note.contextTokens,
+    warm: idleMs < thresholdMs,
+    idleMinutes: Math.round(idleMs / 6e4),
+    ...note.model ? { model: note.model } : {}
+  };
+}
+
 // src/cli/bash-guard.ts
 function shepherdCommandHits(argv, from) {
   const rest = argv.slice(from);
@@ -16163,7 +16220,7 @@ function createHerdrClient(options = {}) {
 
 // src/cli/build-host.ts
 import { existsSync as existsSync16 } from "node:fs";
-import path28 from "node:path";
+import path29 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/runner/host.ts
@@ -16231,20 +16288,20 @@ function createBuildDriver(options) {
   };
 }
 function ticketModePath(from = import.meta.url) {
-  const start = path28.dirname(typeof from === "string" && !from.startsWith("file:") ? from : fileURLToPath(from));
+  const start = path29.dirname(typeof from === "string" && !from.startsWith("file:") ? from : fileURLToPath(from));
   let dir = start;
   for (let depth = 0; depth < 6; depth += 1) {
-    for (const candidate of [path28.join(dir, "dist", "ticket-mode.mjs"), path28.join(dir, "src", "ticket-mode.ts")]) if (existsSync16(candidate)) return candidate;
-    const parent = path28.dirname(dir);
+    for (const candidate of [path29.join(dir, "dist", "ticket-mode.mjs"), path29.join(dir, "src", "ticket-mode.ts")]) if (existsSync16(candidate)) return candidate;
+    const parent = path29.dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
-  return path28.join(path28.dirname(start), "src", "ticket-mode.ts");
+  return path29.join(path29.dirname(start), "src", "ticket-mode.ts");
 }
 
 // src/cli/plan.ts
 import { existsSync as existsSync17, mkdirSync as mkdirSync9, readFileSync as readFileSync17, writeFileSync as writeFileSync2 } from "node:fs";
-import path29 from "node:path";
+import path30 from "node:path";
 var PLAN_USAGE = `Usage:
   shepherd plan start [--worktree [dir]] [--base <branch>] "<request>"   (or "-" for stdin)
   shepherd plan spec <file|->         the spec as JSON
@@ -16318,15 +16375,15 @@ async function writePlanFile(workflow, preloaded) {
     const shown = preloaded ?? await workflow.showPlan();
     const task = workflow.activeTaskId() ? workflow.store.load(workflow.activeTaskId()) : void 0;
     if (!shown.ok || !task) return void 0;
-    const dir = path29.join(workflow.cwd, PLANS_DIR);
+    const dir = path30.join(workflow.cwd, PLANS_DIR);
     mkdirSync9(dir, { recursive: true });
-    const ignore = path29.join(dir, ".gitignore");
+    const ignore = path30.join(dir, ".gitignore");
     if (!existsSync17(ignore)) writeFileSync2(ignore, PLANS_IGNORE);
     const name = displayName(task).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+/, "") || task.taskId;
-    const file = path29.join(dir, `${name}.md`);
+    const file = path30.join(dir, `${name}.md`);
     atomicWrite(file, `${shown.text}
 `);
-    return path29.relative(workflow.cwd, file);
+    return path30.relative(workflow.cwd, file);
   } catch {
     return void 0;
   }
@@ -16344,7 +16401,7 @@ function readJsonInput(ref, stdin, cwd, what) {
   let text;
   if (ref === "-") text = stdin;
   else {
-    const file = path29.resolve(cwd, ref);
+    const file = path30.resolve(cwd, ref);
     if (!existsSync17(file)) return { failed: fail("BAD_INPUT", `No such file: ${ref}`) };
     try {
       text = readFileSync17(file, "utf8");
@@ -16836,12 +16893,12 @@ ${CLEANUP_USAGE}`));
 // src/cli/herdr-install.ts
 import { cpSync, existsSync as existsSync19, mkdirSync as mkdirSync11, rmSync as rmSync5, copyFileSync as copyFileSync2, readFileSync as readFileSync19 } from "node:fs";
 import { homedir as homedir8 } from "node:os";
-import path31 from "node:path";
+import path32 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/cli/herdr-layout.ts
 import { copyFileSync, existsSync as existsSync18, mkdirSync as mkdirSync10, readFileSync as readFileSync18, renameSync as renameSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import path30 from "node:path";
+import path31 from "node:path";
 var SHEPHERD_MOD = "shepherd-config";
 var SHEPHERD_ID = "shepherd";
 var DEFAULT_LAYOUT = "shepherd";
@@ -16874,7 +16931,7 @@ function dockShepherdPanel(layout) {
 }
 function shownLayout(appHome) {
   try {
-    const shared = JSON.parse(readFileSync18(path30.join(appHome, "shared.json"), "utf8"));
+    const shared = JSON.parse(readFileSync18(path31.join(appHome, "shared.json"), "utf8"));
     if (typeof shared.layout === "string" && /^[\w.-]+$/.test(shared.layout)) return shared.layout;
   } catch {
   }
@@ -16884,7 +16941,7 @@ function readLayout(file) {
   return JSON.parse(readFileSync18(file, "utf8"));
 }
 function writeJson2(file, value) {
-  mkdirSync10(path30.dirname(file), { recursive: true });
+  mkdirSync10(path31.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync3(tmp, `${JSON.stringify(value, null, 2)}
 `);
@@ -16899,7 +16956,7 @@ function usage(name) {
 }
 function dockLayoutFile(appHome, options = {}) {
   const name = options.layout ?? DEFAULT_LAYOUT;
-  const file = path30.join(appHome, "layouts", `${name}.json`);
+  const file = path31.join(appHome, "layouts", `${name}.json`);
   if (SHIPPED_LAYOUTS.includes(name)) {
     return { status: "refused", file, lines: [`Did not edit the ${name} layout: herdr ships it and rewrites it on every start (an edited copy is moved to ${name}-edited.json).`, `Dock into a layout of your own instead: leave out --layout (it makes "${DEFAULT_LAYOUT}" from the layout in use), or name one.`] };
   }
@@ -16911,8 +16968,8 @@ function dockLayoutFile(appHome, options = {}) {
       parsed = readLayout(file);
     } else {
       sourceName = shownLayout(appHome);
-      if (!existsSync18(path30.join(appHome, "layouts", `${sourceName}.json`))) sourceName = "main";
-      parsed = readLayout(path30.join(appHome, "layouts", `${sourceName}.json`));
+      if (!existsSync18(path31.join(appHome, "layouts", `${sourceName}.json`))) sourceName = "main";
+      parsed = readLayout(path31.join(appHome, "layouts", `${sourceName}.json`));
       created = true;
     }
   } catch (error) {
@@ -16949,19 +17006,19 @@ var SHEPHERD_FILE = "shepherd.mjs";
 var TICKET_MODE_FILE = "ticket-mode.mjs";
 function pluginVersion(root) {
   try {
-    const parsed = JSON.parse(readFileSync19(path31.join(root, ".claude-plugin", "plugin.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync19(path32.join(root, ".claude-plugin", "plugin.json"), "utf8"));
     return typeof parsed?.version === "string" && parsed.version ? parsed.version : void 0;
   } catch {
     return void 0;
   }
 }
 function findRoot() {
-  let dir = path31.dirname(fileURLToPath2(import.meta.url));
+  let dir = path32.dirname(fileURLToPath2(import.meta.url));
   for (let i = 0; i < 4; i++) {
-    if (existsSync19(path31.join(dir, "herdr", "shepherd-config"))) return dir;
-    dir = path31.dirname(dir);
+    if (existsSync19(path32.join(dir, "herdr", "shepherd-config"))) return dir;
+    dir = path32.dirname(dir);
   }
-  return path31.resolve(path31.dirname(fileURLToPath2(import.meta.url)), "..");
+  return path32.resolve(path32.dirname(fileURLToPath2(import.meta.url)), "..");
 }
 function nodeBin(options) {
   return options.nodePath || process.execPath || "node";
@@ -16970,37 +17027,37 @@ function savedPath() {
   return process.env.PATH && !process.env.PATH.includes("\n") ? process.env.PATH : void 0;
 }
 function copyShepherdBundles(root, baseDir) {
-  const shepherdSrc = path31.join(root, "dist", SHEPHERD_FILE);
+  const shepherdSrc = path32.join(root, "dist", SHEPHERD_FILE);
   if (!existsSync19(shepherdSrc)) return void 0;
-  const distDir = path31.join(baseDir, "dist");
+  const distDir = path32.join(baseDir, "dist");
   rmSync5(distDir, { recursive: true, force: true });
   mkdirSync11(distDir, { recursive: true });
-  const shepherdDest = path31.join(distDir, SHEPHERD_FILE);
+  const shepherdDest = path32.join(distDir, SHEPHERD_FILE);
   copyFileSync2(shepherdSrc, shepherdDest);
-  const ticketSrc = path31.join(root, "dist", TICKET_MODE_FILE);
-  if (existsSync19(ticketSrc)) copyFileSync2(ticketSrc, path31.join(distDir, TICKET_MODE_FILE));
+  const ticketSrc = path32.join(root, "dist", TICKET_MODE_FILE);
+  if (existsSync19(ticketSrc)) copyFileSync2(ticketSrc, path32.join(distDir, TICKET_MODE_FILE));
   return shepherdDest;
 }
 function herdrInstall(args, out, err, options = {}) {
   const root = options.root ?? findRoot();
   if (args.includes("--remote")) {
-    const bundle2 = path31.join(root, "dist", CLI_FILE);
+    const bundle2 = path32.join(root, "dist", CLI_FILE);
     if (!existsSync19(bundle2)) {
       err(`herdr-install: ${bundle2} is missing; is this the plugin's folder?
 `);
       return 1;
     }
     const home = options.shepherdHome ?? shepherdHome();
-    const panelDir = path31.join(home, "panel");
+    const panelDir = path32.join(home, "panel");
     mkdirSync11(panelDir, { recursive: true });
-    const target2 = path31.join(panelDir, CLI_FILE);
+    const target2 = path32.join(panelDir, CLI_FILE);
     copyFileSync2(bundle2, target2);
     const shepherdTarget2 = copyShepherdBundles(root, panelDir);
     const plugin2 = pluginVersion(root);
     const saved2 = savedPath();
     const node = nodeBin(options);
     atomicWrite(
-      path31.join(home, "panel-cli.json"),
+      path32.join(home, "panel-cli.json"),
       JSON.stringify(
         {
           version: 1,
@@ -17015,7 +17072,7 @@ function herdrInstall(args, out, err, options = {}) {
     );
     out(`shepherd-config panel CLI installed in ${target2}
 `);
-    out(`A herdr panel on your other computer now finds it: ${path31.join(home, "panel-cli.json")}
+    out(`A herdr panel on your other computer now finds it: ${path32.join(home, "panel-cli.json")}
 `);
     return 0;
   }
@@ -17025,9 +17082,9 @@ function herdrInstall(args, out, err, options = {}) {
     err("herdr-install: --layout needs a layout name (the file in layouts/ without .json)\n");
     return 2;
   }
-  const appHome = options.appHome ?? process.env.HERDR_APP_HOME ?? path31.join(homedir8(), ".config", "herdr-app");
-  const source = path31.join(root, "herdr", "shepherd-config");
-  const bundle = path31.join(root, "dist", CLI_FILE);
+  const appHome = options.appHome ?? process.env.HERDR_APP_HOME ?? path32.join(homedir8(), ".config", "herdr-app");
+  const source = path32.join(root, "herdr", "shepherd-config");
+  const bundle = path32.join(root, "dist", CLI_FILE);
   for (const needed of [source, bundle]) {
     if (!existsSync19(needed)) {
       err(`herdr-install: ${needed} is missing; is this the plugin's folder?
@@ -17035,24 +17092,24 @@ function herdrInstall(args, out, err, options = {}) {
       return 1;
     }
   }
-  const target = path31.join(appHome, "mods", "shepherd-config");
+  const target = path32.join(appHome, "mods", "shepherd-config");
   mkdirSync11(target, { recursive: true });
-  for (const name of ["main.js", "lib.js", "link.js", "edit.js", "mod.json", CLI_FILE, ...EDITOR_ONLY]) rmSync5(path31.join(target, name), { force: true });
-  rmSync5(path31.join(target, "dist"), { recursive: true, force: true });
-  cpSync(source, target, { recursive: true, filter: (file) => !EDITOR_ONLY.includes(path31.basename(file)) });
-  copyFileSync2(bundle, path31.join(target, CLI_FILE));
+  for (const name of ["main.js", "lib.js", "link.js", "edit.js", "mod.json", CLI_FILE, ...EDITOR_ONLY]) rmSync5(path32.join(target, name), { force: true });
+  rmSync5(path32.join(target, "dist"), { recursive: true, force: true });
+  cpSync(source, target, { recursive: true, filter: (file) => !EDITOR_ONLY.includes(path32.basename(file)) });
+  copyFileSync2(bundle, path32.join(target, CLI_FILE));
   const shepherdTarget = copyShepherdBundles(root, target);
   const plugin = pluginVersion(root);
   const saved = savedPath();
   writeInstallJson(target, plugin, saved, nodeBin(options), shepherdTarget);
   out(`shepherd-config mod installed in ${target}
 `);
-  const viewerSource = path31.join(root, "herdr", "shepherd-viewer");
+  const viewerSource = path32.join(root, "herdr", "shepherd-viewer");
   if (existsSync19(viewerSource)) {
-    const viewerTarget = path31.join(appHome, "mods", "shepherd-viewer");
+    const viewerTarget = path32.join(appHome, "mods", "shepherd-viewer");
     mkdirSync11(viewerTarget, { recursive: true });
-    for (const name of ["main.js", "mod.json", ...EDITOR_ONLY]) rmSync5(path31.join(viewerTarget, name), { force: true });
-    cpSync(viewerSource, viewerTarget, { recursive: true, filter: (file) => !EDITOR_ONLY.includes(path31.basename(file)) });
+    for (const name of ["main.js", "mod.json", ...EDITOR_ONLY]) rmSync5(path32.join(viewerTarget, name), { force: true });
+    cpSync(viewerSource, viewerTarget, { recursive: true, filter: (file) => !EDITOR_ONLY.includes(path32.basename(file)) });
     out(`shepherd-viewer mod installed in ${viewerTarget}
 `);
   }
@@ -17064,10 +17121,10 @@ function herdrInstall(args, out, err, options = {}) {
 }
 function writeInstallJson(target, plugin, saved, nodeBin2, shepherdTarget) {
   atomicWrite(
-    path31.join(target, "install.json"),
+    path32.join(target, "install.json"),
     JSON.stringify(
       {
-        cli: [nodeBin2, path31.join(target, CLI_FILE)],
+        cli: [nodeBin2, path32.join(target, CLI_FILE)],
         ...shepherdTarget ? { shepherd: [nodeBin2, shepherdTarget] } : {},
         ...plugin ? { plugin } : {},
         ...saved ? { path: saved } : {}
@@ -17079,28 +17136,28 @@ function writeInstallJson(target, plugin, saved, nodeBin2, shepherdTarget) {
 }
 
 // src/cli/install-skills.ts
-import { chmodSync as chmodSync2, copyFileSync as copyFileSync3, existsSync as existsSync20, lstatSync, mkdirSync as mkdirSync12, readdirSync as readdirSync9, readFileSync as readFileSync20, rmSync as rmSync6 } from "node:fs";
+import { chmodSync as chmodSync2, copyFileSync as copyFileSync3, existsSync as existsSync20, lstatSync, mkdirSync as mkdirSync12, readdirSync as readdirSync10, readFileSync as readFileSync20, rmSync as rmSync6 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
-import path32 from "node:path";
+import path33 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 var INSTALL_SKILLS_USAGE = "Usage: shepherd install-skills [--dir <skills dir>] [--bin-dir <dir>] [--no-bin] [--force] [--uninstall] [--json]";
 var SHIM_MARKER = "# Installed by shepherd install-skills";
 var SKILL_PREFIX = "shepherd-";
 function findRoot2() {
-  let dir = path32.dirname(fileURLToPath3(import.meta.url));
+  let dir = path33.dirname(fileURLToPath3(import.meta.url));
   for (let i = 0; i < 4; i += 1) {
-    if (existsSync20(path32.join(dir, "skills"))) return dir;
-    dir = path32.dirname(dir);
+    if (existsSync20(path33.join(dir, "skills"))) return dir;
+    dir = path33.dirname(dir);
   }
-  return path32.resolve(path32.dirname(fileURLToPath3(import.meta.url)), "..");
+  return path33.resolve(path33.dirname(fileURLToPath3(import.meta.url)), "..");
 }
 function shellQuote(value) {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 function expandHome2(raw, home) {
   if (raw === "~") return home;
-  if (raw.startsWith("~/")) return path32.join(home, raw.slice(2));
-  return path32.resolve(raw);
+  if (raw.startsWith("~/")) return path33.join(home, raw.slice(2));
+  return path33.resolve(raw);
 }
 function prefixSkillFrontmatter(content, skillName) {
   const prefixed = skillName.startsWith(SKILL_PREFIX) ? skillName : `${SKILL_PREFIX}${skillName}`;
@@ -17114,9 +17171,9 @@ ${updated2}
 ---` + content.slice(match.index + match[0].length);
 }
 function listSourceSkills(root) {
-  const dir = path32.join(root, "skills");
+  const dir = path33.join(root, "skills");
   if (!existsSync20(dir)) return [];
-  return readdirSync9(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync20(path32.join(dir, entry.name, "SKILL.md"))).map((entry) => entry.name).sort();
+  return readdirSync10(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync20(path33.join(dir, entry.name, "SKILL.md"))).map((entry) => entry.name).sort();
 }
 function parseFlags(args) {
   let dir;
@@ -17162,8 +17219,8 @@ function isManagedShim(file) {
 }
 function pathContains(envPath, dir) {
   if (!envPath) return false;
-  const resolved = path32.resolve(dir);
-  return envPath.split(path32.delimiter).filter(Boolean).some((entry) => path32.resolve(entry) === resolved);
+  const resolved = path33.resolve(dir);
+  return envPath.split(path33.delimiter).filter(Boolean).some((entry) => path33.resolve(entry) === resolved);
 }
 function installSkills(args, options = {}) {
   const parsed = parseFlags(args);
@@ -17173,15 +17230,15 @@ ${INSTALL_SKILLS_USAGE}`);
   const home = options.home ?? homedir9();
   const env = options.env ?? process.env;
   const shepherd = options.shepherdHome ?? shepherdHome(env, home);
-  const skillsDir = parsed.dir ? expandHome2(parsed.dir, home) : path32.join(home, ".agents", "skills");
-  const binDir = parsed.binDir ? expandHome2(parsed.binDir, home) : path32.join(home, ".local", "bin");
-  const shimPath = path32.join(binDir, "shepherd");
-  const cliRoot = path32.join(shepherd, "cli");
+  const skillsDir = parsed.dir ? expandHome2(parsed.dir, home) : path33.join(home, ".agents", "skills");
+  const binDir = parsed.binDir ? expandHome2(parsed.binDir, home) : path33.join(home, ".local", "bin");
+  const shimPath = path33.join(binDir, "shepherd");
+  const cliRoot = path33.join(shepherd, "cli");
   const sourceSkills = listSourceSkills(root);
   if (parsed.uninstall) {
     const removedSkills = [];
     for (const name of sourceSkills) {
-      const targetDir = path32.join(skillsDir, `${SKILL_PREFIX}${name}`);
+      const targetDir = path33.join(skillsDir, `${SKILL_PREFIX}${name}`);
       if (existsSync20(targetDir)) {
         rmSync6(targetDir, { recursive: true, force: true });
         removedSkills.push(`${SKILL_PREFIX}${name}`);
@@ -17202,14 +17259,14 @@ ${INSTALL_SKILLS_USAGE}`);
     return done(lines3.join("\n"), { skillsDir, removedSkills, removedBin });
   }
   if (sourceSkills.length === 0) {
-    return fail("MISSING_FILES", `install-skills: no skills found under ${path32.join(root, "skills")}`);
+    return fail("MISSING_FILES", `install-skills: no skills found under ${path33.join(root, "skills")}`);
   }
   mkdirSync12(skillsDir, { recursive: true });
   const installedSkills = [];
   for (const name of sourceSkills) {
-    const src = path32.join(root, "skills", name, "SKILL.md");
+    const src = path33.join(root, "skills", name, "SKILL.md");
     const targetName = `${SKILL_PREFIX}${name}`;
-    const dest = path32.join(skillsDir, targetName, "SKILL.md");
+    const dest = path33.join(skillsDir, targetName, "SKILL.md");
     const content = prefixSkillFrontmatter(readFileSync20(src, "utf8"), name);
     atomicWrite(dest, content);
     installedSkills.push(targetName);
@@ -17220,7 +17277,7 @@ ${INSTALL_SKILLS_USAGE}`);
   let binInstalled = null;
   let binSkippedReason;
   if (!parsed.noBin) {
-    const bundle = path32.join(root, "dist", "shepherd.mjs");
+    const bundle = path33.join(root, "dist", "shepherd.mjs");
     if (!existsSync20(bundle)) {
       return fail("MISSING_FILES", `install-skills: ${bundle} is missing; run \`npm run bundle\` first.`);
     }
@@ -17236,15 +17293,15 @@ ${INSTALL_SKILLS_USAGE}`);
       binSkippedReason = `${shimPath} already exists and was not installed by shepherd (pass --force to replace it)`;
       lines2.push(`Kept existing ${shimPath}: ${binSkippedReason}`);
     } else {
-      const cliDist = path32.join(cliRoot, "dist");
+      const cliDist = path33.join(cliRoot, "dist");
       mkdirSync12(cliDist, { recursive: true });
-      const targetBundle = path32.join(cliDist, "shepherd.mjs");
+      const targetBundle = path33.join(cliDist, "shepherd.mjs");
       copyFileSync3(bundle, targetBundle);
-      const ticketBundle = path32.join(root, "dist", "ticket-mode.mjs");
-      if (existsSync20(ticketBundle)) copyFileSync3(ticketBundle, path32.join(cliDist, "ticket-mode.mjs"));
+      const ticketBundle = path33.join(root, "dist", "ticket-mode.mjs");
+      if (existsSync20(ticketBundle)) copyFileSync3(ticketBundle, path33.join(cliDist, "ticket-mode.mjs"));
       const version = pluginVersion(root) ?? "unknown";
       atomicWrite(
-        path32.join(cliRoot, "package.json"),
+        path33.join(cliRoot, "package.json"),
         JSON.stringify({ name: "claude-shepherd", version, type: "module" }, null, 2) + "\n"
       );
       const nodeBin2 = options.nodePath || process.execPath || "node";
@@ -17276,7 +17333,7 @@ exec ${shellQuote(nodeBin2)} ${shellQuote(targetBundle)} "$@"
 var import_yaml2 = __toESM(require_dist(), 1);
 import { existsSync as existsSync21, readFileSync as readFileSync21 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
-import path33 from "node:path";
+import path34 from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 var MIGRATE_USAGE = "Usage: shepherd migrate-config [--force] [--json]   (copies ~/.pi/agent/chef.yaml to ~/.claude/shepherd.yaml)";
 function firstExisting(base) {
@@ -17319,21 +17376,21 @@ function fromTiers(raw) {
   return { models, ...local ? { local } : {}, notes };
 }
 function templateText() {
-  let dir = path33.dirname(fileURLToPath4(import.meta.url));
+  let dir = path34.dirname(fileURLToPath4(import.meta.url));
   for (let depth = 0; depth < 4; depth += 1) {
-    const file = path33.join(dir, "templates", "shepherd.yaml");
+    const file = path34.join(dir, "templates", "shepherd.yaml");
     if (existsSync21(file)) return readFileSync21(file, "utf8");
-    dir = path33.dirname(dir);
+    dir = path34.dirname(dir);
   }
   return void 0;
 }
 function migrateConfig(options = {}) {
   const home = options.home ?? homedir10();
-  const shown = (file) => file.startsWith(home + path33.sep) ? `~${file.slice(home.length)}` : file;
-  const source = firstExisting(path33.join(home, ".pi", "agent", "chef"));
-  if (!source) return fail("NO_SOURCE", `No pi-chef config found (looked for ${shown(path33.join(home, ".pi", "agent", "chef.yaml"))} and chef.yml). Copy templates/shepherd.yaml to ~/.claude/shepherd.yaml instead.`);
-  const existing = firstExisting(path33.join(home, ".claude", "shepherd"));
-  const dest = existing ?? path33.join(home, ".claude", "shepherd.yaml");
+  const shown = (file) => file.startsWith(home + path34.sep) ? `~${file.slice(home.length)}` : file;
+  const source = firstExisting(path34.join(home, ".pi", "agent", "chef"));
+  if (!source) return fail("NO_SOURCE", `No pi-chef config found (looked for ${shown(path34.join(home, ".pi", "agent", "chef.yaml"))} and chef.yml). Copy templates/shepherd.yaml to ~/.claude/shepherd.yaml instead.`);
+  const existing = firstExisting(path34.join(home, ".claude", "shepherd"));
+  const dest = existing ?? path34.join(home, ".claude", "shepherd.yaml");
   if (existing && !options.force) return fail("EXISTS", `${shown(existing)} already exists, so nothing was changed. Run \`shepherd migrate-config --force\` to replace it (the old file is kept as ${shown(backupName(existing))}).`);
   const doc = (0, import_yaml2.parseDocument)(readFileSync21(source, "utf8"));
   if (doc.errors.length > 0) return fail("BAD_YAML", `${shown(source)}: YAML could not be read (${doc.errors[0].message.split("\n")[0]}). Nothing was written.`);
@@ -17456,7 +17513,7 @@ async function shipCommand(rest, io, open2, execPr) {
 
 // src/cli/statusline.ts
 import { chmodSync as chmodSync3, copyFileSync as copyFileSync4, existsSync as existsSync22, mkdirSync as mkdirSync13, readFileSync as readFileSync22 } from "node:fs";
-import path34 from "node:path";
+import path35 from "node:path";
 var STATUSLINE_USAGE = `Usage: shepherd statusline-install [--force]
 Shows "shepherd \xB7 <plan> \xB7 plan $spent/$budget \xB7 today $spent/$budget" in Claude Code's status line by setting
 statusLine in ~/.claude/settings.json. --force replaces a status line you already have (a backup is kept).`;
@@ -17476,7 +17533,7 @@ function writeAtomic(file, text, mode) {
 }
 function refreshStatusLine(shepherd, entry) {
   try {
-    const file = path34.join(shepherd, LAUNCHER);
+    const file = path35.join(shepherd, LAUNCHER);
     if (!existsSync22(file)) return;
     const text = launcherText(entry);
     if (readFileSync22(file, "utf8") !== text) writeAtomic(file, text, 493);
@@ -17484,8 +17541,8 @@ function refreshStatusLine(shepherd, entry) {
   }
 }
 function installStatusLine({ home, shepherd, entry, force = false }) {
-  const settingsFile = path34.join(home, ".claude", "settings.json");
-  const launcher = path34.join(shepherd, LAUNCHER);
+  const settingsFile = path35.join(home, ".claude", "settings.json");
+  const launcher = path35.join(shepherd, LAUNCHER);
   const command = `sh '${launcher.replace(/'/g, "'\\''")}'`;
   let settings = {};
   if (existsSync22(settingsFile)) {
@@ -17506,7 +17563,7 @@ function installStatusLine({ home, shepherd, entry, force = false }) {
   writeAtomic(launcher, launcherText(entry), 493);
   const needsSettingsWrite = !ours || current?.command !== command;
   if (needsSettingsWrite) {
-    mkdirSync13(path34.dirname(settingsFile), { recursive: true });
+    mkdirSync13(path35.dirname(settingsFile), { recursive: true });
     if (!ours && existsSync22(settingsFile)) copyFileSync4(settingsFile, `${settingsFile}.shepherd.bak`);
     writeAtomic(settingsFile, `${JSON.stringify({ ...settings, statusLine: { type: "command", command, padding: 0 } }, null, 2)}
 `);
@@ -17556,14 +17613,14 @@ async function open(cwd, options, confirm, extras = {}, readOnly = false) {
     const res = await run2("git", ["rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir"], { cwd });
     const [top, commonRaw, dirRaw] = res.stdout.trim().split(/\r?\n/);
     root = top?.trim() ?? "";
-    const resolvedCommon = commonRaw ? path35.resolve(cwd, commonRaw.trim()) : path35.join(root, ".git");
-    commonRoot = path35.basename(resolvedCommon) === ".git" ? path35.dirname(resolvedCommon) : root;
-    gitDir = dirRaw ? path35.resolve(cwd, dirRaw.trim()) : path35.join(root, ".git");
+    const resolvedCommon = commonRaw ? path36.resolve(cwd, commonRaw.trim()) : path36.join(root, ".git");
+    commonRoot = path36.basename(resolvedCommon) === ".git" ? path36.dirname(resolvedCommon) : root;
+    gitDir = dirRaw ? path36.resolve(cwd, dirRaw.trim()) : path36.join(root, ".git");
   } catch {
     return { problem: "no-repo" };
   }
   if (!root) return { problem: "no-repo" };
-  const isWorktree = path35.resolve(gitDir) !== path35.resolve(path35.join(commonRoot, ".git"));
+  const isWorktree = path36.resolve(gitDir) !== path36.resolve(path36.join(commonRoot, ".git"));
   let config;
   try {
     config = loadConfig(root, isWorktree ? commonRoot : void 0);
@@ -17574,12 +17631,12 @@ async function open(cwd, options, confirm, extras = {}, readOnly = false) {
   const now = options.now ?? (() => /* @__PURE__ */ new Date());
   const home = options.home ?? homedir11();
   const shepherd = shepherdHome(options.env ?? process.env, home);
-  const workspace = path35.join(commonRoot, config.workspaceDir);
+  const workspace = path36.join(commonRoot, config.workspaceDir);
   if (!readOnly || existsSync23(workspace)) {
     ignoreWorkspace(workspace);
     await registerRepo(shepherd, workspace);
   }
-  const store = extras.store ?? new TaskStore(workspace, isWorktree ? path35.join(gitDir, "shepherd-active.json") : void 0);
+  const store = extras.store ?? new TaskStore(workspace, isWorktree ? path36.join(gitDir, "shepherd-active.json") : void 0);
   const workflow = new Workflow({ cwd: root, config, store, now, ...confirm ? { confirm } : {}, agentLogHome: home, knownSessions: () => knownSessions(shepherd), dailyRecords: () => dailyRecordsOf([...registeredRepos(shepherd), workspace], now(), config.budgets.timeZone), ...extras });
   return { session: { root, commonRoot, isWorktree, workflow, config, shepherd, now } };
 }
@@ -17660,38 +17717,9 @@ function taskBadge(task) {
   }
   return { badge, done: doneCount, total, failed, ...current ? { current } : {} };
 }
-function sessionContextInfo(shepherd, config, now, sessionId) {
-  let note;
-  if (sessionId) {
-    note = readJson(sessionFile(shepherd, sessionId));
-  } else {
-    try {
-      let bestTime = -1;
-      for (const name of readdirSync10(path35.join(shepherd, "sessions"))) {
-        if (!name.endsWith(".json") || name.endsWith(".pending.json") || name.endsWith(".compact.json")) continue;
-        const candidate = readJson(path35.join(shepherd, "sessions", name));
-        const t = candidate?.lastTurnEnd ? Date.parse(candidate.lastTurnEnd) : NaN;
-        if (Number.isFinite(t) && t > bestTime) {
-          bestTime = t;
-          note = candidate;
-        }
-      }
-    } catch {
-      return void 0;
-    }
-  }
-  if (!note || typeof note.contextTokens !== "number" || note.contextTokens <= 0 || !note.lastTurnEnd) return void 0;
-  const ended = Date.parse(note.lastTurnEnd);
-  if (!Number.isFinite(ended)) return void 0;
-  const idleMs = Math.max(0, now.getTime() - ended);
-  if (idleMs > 24 * 60 * 6e4) return void 0;
-  const thresholdMs = Math.max(1, config.budgets.idleWarnMinutes || 5) * 6e4;
-  return {
-    contextTokens: note.contextTokens,
-    warm: idleMs < thresholdMs,
-    idleMinutes: Math.round(idleMs / 6e4),
-    ...note.model ? { model: note.model } : {}
-  };
+function sessionContextInfo(session, sessionId) {
+  const note = sessionId ? readJson(sessionFile(session.shepherd, sessionId)) : latestRepoNote(session.shepherd, { commonRoot: session.commonRoot, root: session.root });
+  return contextInfo(note, session.config, session.now());
 }
 async function statusCommand(rest, io, options) {
   const json = rest.includes("--json");
@@ -17712,7 +17740,7 @@ async function statusCommand(rest, io, options) {
     const { status, state } = budgetOf(session, task);
     const { taskUsd, dailyUsd } = session.config.budgets;
     const info = task ? taskBadge(task) : void 0;
-    const ctxInfo = sessionContextInfo(session.shepherd, session.config, session.now(), meta.sessionId);
+    const ctxInfo = sessionContextInfo(session, meta.sessionId);
     const budgetFlag = status === "hard" ? " \u26D4" : status === "soft" ? " \u26A0" : "";
     const wtTag = session.isWorktree ? " \xB7 wt" : "";
     const ctxText = ctxInfo ? ` \xB7 ctx ${formatTokens(ctxInfo.contextTokens)} ${ctxInfo.warm ? "warm" : "cold"}` : "";
@@ -17765,8 +17793,8 @@ async function statusCommand(rest, io, options) {
 }
 function knownSessions(shepherd) {
   try {
-    return readdirSync10(path35.join(shepherd, "sessions")).filter((name) => name.endsWith(".json") && !name.endsWith(".pending.json") && !name.endsWith(".compact.json")).flatMap((name) => {
-      const note = readJson(path35.join(shepherd, "sessions", name));
+    return readdirSync11(path36.join(shepherd, "sessions")).filter((name) => name.endsWith(".json") && !name.endsWith(".pending.json") && !name.endsWith(".compact.json")).flatMap((name) => {
+      const note = readJson(path36.join(shepherd, "sessions", name));
       return note && typeof note.transcriptPath === "string" && typeof note.sessionId === "string" ? [{ transcriptPath: note.transcriptPath, sessionId: note.sessionId }] : [];
     });
   } catch {
@@ -17829,7 +17857,7 @@ async function runHook(kind, input, session) {
     pruneOldSessions(shepherd, now());
     if (sessionId && input.transcript_path) {
       const last = lastAssistant(input.transcript_path);
-      if (last) writeJson(sessionFile(shepherd, sessionId), { lastTurnEnd: now().toISOString(), contextTokens: last.contextTokens, ...last.model ? { model: last.model } : {}, transcriptPath: input.transcript_path, sessionId });
+      if (last) writeJson(sessionFile(shepherd, sessionId), { lastTurnEnd: now().toISOString(), contextTokens: last.contextTokens, ...last.model ? { model: last.model } : {}, transcriptPath: input.transcript_path, sessionId, repo: session.commonRoot });
     }
     return void 0;
   }
@@ -17904,7 +17932,7 @@ async function runHook(kind, input, session) {
     const prompt = (input.prompt ?? "").trim();
     if (!prompt || prompt.startsWith("/")) return void 0;
     await sweep();
-    if (sessionId && input.transcript_path && !existsSync23(sessionFile(shepherd, sessionId))) writeJson(sessionFile(shepherd, sessionId), { transcriptPath: input.transcript_path, sessionId });
+    if (sessionId && input.transcript_path && !existsSync23(sessionFile(shepherd, sessionId))) writeJson(sessionFile(shepherd, sessionId), { transcriptPath: input.transcript_path, sessionId, repo: session.commonRoot });
     const budget = budgetOf(session, task);
     if (budget.status === "hard") {
       return { decision: "block", reason: `Budget exhausted: ${budget.text}. Raise budgets in ~/.claude/shepherd.yaml or wait until tomorrow.` };
@@ -17917,7 +17945,7 @@ async function runHook(kind, input, session) {
     }
     if (budget.status === "soft") {
       const open2 = openTask(task);
-      const mark = path35.join(shepherd, "warned.json");
+      const mark = path36.join(shepherd, "warned.json");
       const day = now().toISOString().slice(0, 10);
       const key = open2?.taskId ?? "daily";
       const warned = readJson(mark);
@@ -17939,9 +17967,9 @@ async function runHook(kind, input, session) {
     const open2 = openTask(task);
     const real = (p) => {
       try {
-        return realpathSync2(p);
+        return realpathSync3(p);
       } catch {
-        return path35.resolve(p);
+        return path36.resolve(p);
       }
     };
     const rootReal = real(session.root);
@@ -18021,9 +18049,9 @@ function idleCheck(session, sessionId, transcriptPath) {
 var COMPACT_CONFIG_USAGE = "Usage: shepherd compact-config [--pct <30..90> | --off] [--json]";
 function writeSettingsSafely(settingsFile, content) {
   const existed = existsSync23(settingsFile);
-  const target = existed ? realpathSync2(settingsFile) : settingsFile;
+  const target = existed ? realpathSync3(settingsFile) : settingsFile;
   const mode = existed ? statSync9(target).mode & 511 : 384;
-  mkdirSync14(path35.dirname(target), { recursive: true });
+  mkdirSync14(path36.dirname(target), { recursive: true });
   if (existed) {
     const backup = `${target}.bak`;
     try {
@@ -18058,7 +18086,7 @@ function compactConfigCommand(rest, io, options) {
     if (!Number.isInteger(pct) || pct < 30 || pct > 90) return emit(fail("USAGE", "compact-config: --pct must be a whole number between 30 and 90."), json, io);
   }
   const home = options.home ?? homedir11();
-  const settingsFile = path35.join(home, ".claude", "settings.json");
+  const settingsFile = path36.join(home, ".claude", "settings.json");
   let doc = {};
   if (existsSync23(settingsFile)) {
     try {
@@ -18152,7 +18180,7 @@ async function planFamily(command, rest, io, options) {
   }
 }
 function ignoreWorkspace(workspace) {
-  const file = path35.join(workspace, ".gitignore");
+  const file = path36.join(workspace, ".gitignore");
   if (existsSync23(file)) return;
   try {
     mkdirSync14(workspace, { recursive: true });
@@ -18246,8 +18274,8 @@ function isEntry() {
   const invoked = process.argv[1];
   if (!invoked) return false;
   try {
-    const real = realpathSync2(invoked);
-    return real === realpathSync2(fileURLToPath5(import.meta.url)) || path35.basename(real) === "shepherd";
+    const real = realpathSync3(invoked);
+    return real === realpathSync3(fileURLToPath5(import.meta.url)) || path36.basename(real) === "shepherd";
   } catch {
     return false;
   }

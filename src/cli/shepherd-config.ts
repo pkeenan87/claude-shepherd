@@ -12,21 +12,23 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { isMap, isScalar, parse, parseDocument, type Document } from "yaml";
-import { agentTable, parseTicketModel, ranModelText, ticketModelProblem } from "../agents.js";
+import { agentTable, modelText, parseTicketModel, ranModelText, ticketModelProblem } from "../agents.js";
 import { discoverAgentModels, type DiscoverOptions } from "../agent-models.js";
 import { MODEL_KEYS, configPaths, displayPath, loadConfig, normalizeReviewerSpec, parseConfig, type LocalModelConfig, type ReviewerSpec, type WorkflowConfig } from "../config.js";
 import { budgetStatusFor, makeDayKey, recordsForDay, summarize, unpricedModels, type SpendBucket } from "../cost/ledger.js";
-import { ticketDifficulty, type CostRecord, type TaskState } from "../domain.js";
+import { ticketDifficulty, type CostRecord, type Difficulty, type TaskState } from "../domain.js";
 import { reviewLabel } from "../orchestrator/build.js";
 import { iso, type WorkflowContext } from "../orchestrator/context.js";
 import { move } from "../orchestrator/machine.js";
 import { assertGraph } from "../orchestrator/plan.js";
 import { freezeApproval } from "../orchestrator/planning.js";
+import { RUNGS, modelFor } from "../orchestrator/routing.js";
 import { closeTask, displayName, isClosed, listTasks, stateText, unfinishedTasks } from "../orchestrator/tasks.js";
 import { contextMismatch, probeLocalContext, serverOrigin } from "../providers/local-context.js";
 import { outdatedPass } from "../review/review.js";
 import { containsSecret, redact } from "../redact.js";
-import { dailyRecordsOf, readJson, registeredRepos, shepherdHome } from "../shepherd-home.js";
+import { dailyRecordsOf, registeredRepos, shepherdHome } from "../shepherd-home.js";
+import { contextInfo, latestRepoNote } from "../session-notes.js";
 import { TaskStore, atomicWrite } from "../storage/store.js";
 
 const execFileAsync = promisify(execFile);
@@ -287,36 +289,6 @@ function scopeView(records: CostRecord[], limitUsd: number, config: WorkflowConf
   };
 }
 
-/** Latest session context & cache warmth from `$SHEPHERD_HOME/sessions/*.json`, if any. */
-function latestSessionContext(shepherd: string, config: WorkflowConfig, now: Date): Json | null {
-  try {
-    let best: { lastTurnEnd: string; contextTokens: number; model?: string } | undefined;
-    let bestTime = -1;
-    for (const name of readdirSync(path.join(shepherd, "sessions"))) {
-      if (!name.endsWith(".json") || name.endsWith(".pending.json") || name.endsWith(".compact.json")) continue;
-      const note = readJson<{ lastTurnEnd?: string; contextTokens?: number; model?: string }>(path.join(shepherd, "sessions", name));
-      if (!note || typeof note.contextTokens !== "number" || note.contextTokens <= 0 || !note.lastTurnEnd) continue;
-      const t = Date.parse(note.lastTurnEnd);
-      if (Number.isFinite(t) && t > bestTime) {
-        bestTime = t;
-        best = { lastTurnEnd: note.lastTurnEnd, contextTokens: note.contextTokens, ...(note.model ? { model: note.model } : {}) };
-      }
-    }
-    if (!best || bestTime < 0) return null;
-    const idleMs = Math.max(0, now.getTime() - bestTime);
-    if (idleMs > 24 * 60 * 60_000) return null;
-    const thresholdMs = Math.max(1, config.budgets.idleWarnMinutes || 5) * 60_000;
-    return {
-      contextTokens: best.contextTokens,
-      warm: idleMs < thresholdMs,
-      idleMinutes: Math.round(idleMs / 60_000),
-      ...(best.model ? { model: best.model } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
 function activeTicketViews(task: TaskState | undefined): Json[] {
   if (!task?.plan?.tickets?.length) return [];
   return task.plan.tickets.map((ticket) => {
@@ -332,9 +304,40 @@ function activeTicketViews(task: TaskState | undefined): Json[] {
       ...(run ? { costUsd: run.costUsd, ...(run.notMetered ? { notMetered: true } : {}) } : {}),
       ...(run?.elapsedMs !== undefined ? { elapsedMs: run.elapsedMs } : {}),
       ...(run?.commit ? { commit: run.commit.slice(0, 7) } : {}),
-      ...(run?.error ? { error: run.error.slice(0, 200) } : {}),
+      ...(run?.error ? { error: run.error } : {}),
     };
   });
+}
+
+function approvalModelName(config: WorkflowConfig, difficulty: Difficulty): string {
+  try {
+    return modelText(modelFor(config, difficulty));
+  } catch {
+    const raw = config.models?.[difficulty];
+    return typeof raw === "string" && raw.trim() ? raw.trim() : "unconfigured";
+  }
+}
+
+function approvalView(task: TaskState | undefined, config: WorkflowConfig): Json | null {
+  if (!task || task.phase !== "AWAITING_PLAN_APPROVAL" || !task.plan || task.approvedVersion === task.plan.version) {
+    return null;
+  }
+  const tickets = task.plan.tickets ?? [];
+  const counts = new Map<Difficulty, number>();
+  for (const ticket of tickets) {
+    const difficulty = ticketDifficulty(ticket);
+    counts.set(difficulty, (counts.get(difficulty) ?? 0) + 1);
+  }
+  const models = RUNGS.flatMap((difficulty) => {
+    const count = counts.get(difficulty);
+    if (!count) return [];
+    return [{ difficulty, model: approvalModelName(config, difficulty), count }];
+  });
+  return {
+    version: task.plan.version,
+    tickets: tickets.length,
+    models,
+  };
 }
 
 function findPlanFile(cwd: string, store: TaskStore, task: TaskState | undefined): string | null {
@@ -367,7 +370,7 @@ function findLatestReviewFile(store: TaskStore, task: TaskState | undefined): st
 /** Everything the panel draws. */
 export function show(cwd: string): Json {
   const eff = effective(cwd);
-  const { config, paths, roots: { commonRoot, head } } = eff;
+  const { config, paths, roots: { root, commonRoot, head } } = eff;
   const ctx = contextFor(cwd, eff);
   const now = new Date();
   const shepherd = shepherdHome();
@@ -412,6 +415,7 @@ export function show(cwd: string): Json {
       shadowedByProject: isRecord(eff.project?.budgets),
     },
     plans,
+    approval: approvalView(activeTaskObj, config),
     activeTickets: activeTicketViews(activeTaskObj),
     buildClaimRunning,
     liveBuild: buildClaimRunning || (!!activeTaskObj && ctx.store.buildInProgress(activeTaskObj.taskId)),
@@ -422,7 +426,7 @@ export function show(cwd: string): Json {
     reviewFindings: activeTaskObj?.review
       ? activeTaskObj.review.findings.length + (activeTaskObj.review.modelReview?.findings.length ?? 0) + (activeTaskObj.review.carried?.length ?? 0)
       : 0,
-    sessionContext: latestSessionContext(shepherd, config, now),
+    sessionContext: contextInfo(latestRepoNote(shepherd, { commonRoot, root }), config, now) ?? null,
     costs: {
       today: scopeView(todayRecords.length > 0 ? todayRecords : recordsForDay(records, now, dayKey), config.budgets.dailyUsd, config),
       plan: active ? { id: active.id, name: active.name, ...scopeView(records.filter((record) => record.taskId === active.id), config.budgets.taskUsd, config) } : null,

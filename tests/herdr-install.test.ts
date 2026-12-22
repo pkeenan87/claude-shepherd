@@ -37,7 +37,12 @@ describe("shepherd herdr-install", () => {
     const { code, out } = await install(appHome, "--no-dock");
     expect(code).toBe(0);
     expect(out).toContain(`shepherd-config mod installed in ${mod}`);
-    expect(readdirSync(mod).sort()).toEqual(["dist", "install.json", "lib.js", "link.js", "main.js", "mod.json", "shepherd-config.mjs"]);
+    expect(readdirSync(mod).sort()).toEqual(["dist", "icons", "install.json", "lib.js", "link.js", "main.js", "mod.json", "shepherd-config.mjs"]);
+    const iconFiles = ["LICENSE.txt", "chevron-down.svg", "chevron-right.svg", "chevron-up.svg", "refresh.svg", "x.svg"];
+    expect(readdirSync(path.join(mod, "icons")).sort()).toEqual(iconFiles);
+    for (const file of iconFiles) {
+      expect(readFileSync(path.join(mod, "icons", file), "utf8")).toBe(readFileSync(path.join(repo, "herdr", "shepherd-config", "icons", file), "utf8"));
+    }
     expect(JSON.parse(readFileSync(path.join(mod, "mod.json"), "utf8"))).toMatchObject({ place: "right", size: 360, focusable: true });
     expect(existsSync(path.join(appHome, "mods", "shepherd-viewer", "main.js"))).toBe(true);
     const installed = JSON.parse(readFileSync(path.join(mod, "install.json"), "utf8")) as { cli: string[]; shepherd?: string[]; path?: string };

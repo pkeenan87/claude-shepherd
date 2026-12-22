@@ -1,30 +1,41 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cursorModels, listsAutoSmart, localAdd, localDetect, localRemove, main, planActivate, planClose, setKey, show } from "../src/cli/shepherd-config.js";
 import { loadConfig } from "../src/config.js";
 import type { CostRecord, TaskState } from "../src/domain.js";
+import { claudeProjectSlug } from "../src/runner/agent-usage.js";
+import { sessionFile, writeJson } from "../src/shepherd-home.js";
 import { TaskStore } from "../src/storage/store.js";
+import { tempRepo } from "./helpers.js";
 
 type Doc = Record<string, any>;
 
 describe("shepherd-config CLI", () => {
   let home: string;
+  let shepherd: string;
   let project: string;
   let priorHome: string | undefined;
+  let priorShepherdHome: string | undefined;
   beforeEach(() => {
     priorHome = process.env.HOME;
+    priorShepherdHome = process.env.SHEPHERD_HOME;
     home = mkdtempSync(path.join(tmpdir(), "shepherd-cli-home-"));
+    shepherd = path.join(home, "shepherd-home");
     project = mkdtempSync(path.join(tmpdir(), "shepherd-cli-proj-"));
     process.env.HOME = home;
+    process.env.SHEPHERD_HOME = shepherd;
     mkdirSync(path.join(home, ".claude"), { recursive: true });
     mkdirSync(path.join(project, ".shepherd"), { recursive: true });
   });
   afterEach(() => {
     if (priorHome === undefined) delete process.env.HOME;
     else process.env.HOME = priorHome;
+    if (priorShepherdHome === undefined) delete process.env.SHEPHERD_HOME;
+    else process.env.SHEPHERD_HOME = priorShepherdHome;
   });
   const userFile = () => path.join(home, ".claude", "shepherd.yaml");
   const user = (yaml: string) => writeFileSync(userFile(), yaml);
@@ -43,6 +54,7 @@ describe("shepherd-config CLI", () => {
       expect(r.agentsWithModelFlag).toContain("claude");
       expect(r.budgets).toEqual({ taskUsd: 20, dailyUsd: 75, idleAction: "warn", shadowedByProject: false });
       expect(r.plans).toEqual([]);
+      expect(r.approval).toBeNull();
       expect(r.costs.plan).toBeNull();
       expect(r.costs.today).toMatchObject({ spendUsd: 0, limitUsd: 75, status: "ok", unknown: 0 });
       expect(r.files.user).toMatchObject({ path: userFile(), exists: false, sha256: sha("") });
@@ -74,6 +86,61 @@ describe("shepherd-config CLI", () => {
       expect(r.modelsShadowedByProject).toBe(true);
       expect(r.models.low).toMatchObject({ value: "xai/grok-5", source: "project" });
       expect(r.models.medium.source).toBe("default");
+    });
+
+    it("scopes sessionContext to this repo, shares it with worktrees, falls back to transcript slug, and hides after compaction", async () => {
+      const repo = await tempRepo();
+      const other = await tempRepo();
+      const wtParent = realpathSync(mkdtempSync(path.join(tmpdir(), "shepherd-cli-wt-")));
+      const wt = path.join(wtParent, "feat");
+      execFileSync("git", ["worktree", "add", "-b", "feat", wt], { cwd: repo, stdio: "ignore" });
+
+      const now = Date.now();
+      const isoAt = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+
+      // Only another repo has a note -> null for this repo.
+      writeJson(sessionFile(shepherd, "other-1"), {
+        lastTurnEnd: isoAt(-60_000),
+        contextTokens: 300_000,
+        model: "claude-opus-5-5",
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(other)}/other-1.jsonl`,
+        sessionId: "other-1",
+        repo: other,
+      });
+      expect((show(repo) as Doc).sessionContext).toBeNull();
+
+      // Legacy note without repo matches by transcript folder slug only.
+      writeJson(sessionFile(shepherd, "legacy-1"), {
+        lastTurnEnd: isoAt(-180_000),
+        contextTokens: 75_000,
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(repo)}/legacy-1.jsonl`,
+        sessionId: "legacy-1",
+      });
+      expect((show(repo) as Doc).sessionContext).toMatchObject({ contextTokens: 75_000, warm: true });
+      expect((show(other) as Doc).sessionContext).toMatchObject({ contextTokens: 300_000, warm: true });
+
+      // Note with repo=commonRoot is shared with a linked worktree, while an even newer note in another repo is ignored.
+      writeJson(sessionFile(shepherd, "main-1"), {
+        lastTurnEnd: isoAt(-120_000),
+        contextTokens: 140_000,
+        model: "claude-opus-5-5",
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(repo)}/main-1.jsonl`,
+        sessionId: "main-1",
+        repo,
+      });
+      expect((show(repo) as Doc).sessionContext).toMatchObject({ contextTokens: 140_000, model: "claude-opus-5-5" });
+      expect((show(wt) as Doc).sessionContext).toMatchObject({ contextTokens: 140_000, model: "claude-opus-5-5" });
+
+      // Newer compacted note for this repo (contextTokens: 0) hides the badge and never falls back to older sessions.
+      writeJson(sessionFile(shepherd, "compacted-1"), {
+        lastTurnEnd: isoAt(-30_000),
+        contextTokens: 0,
+        transcriptPath: `/home/u/.claude/projects/${claudeProjectSlug(repo)}/compacted-1.jsonl`,
+        sessionId: "compacted-1",
+        repo,
+      });
+      expect((show(repo) as Doc).sessionContext).toBeNull();
+      expect((show(wt) as Doc).sessionContext).toBeNull();
     });
   });
 
@@ -308,7 +375,7 @@ describe("shepherd-config CLI", () => {
       request: `Request for ${name}`,
       ...extra,
     });
-    const ticket = (id: string) => ({ id, title: id, description: "d", acceptance: ["ok"], files: [], checks: [], difficulty: "low" }) as never;
+    const ticket = (id: string, difficulty: "low" | "medium" | "high" = "low") => ({ id, title: id, description: "d", acceptance: ["ok"], files: [], checks: [], difficulty }) as never;
     const run = (status: "done" | "failed" | "in-progress") => ({ status, attempts: 1, turns: 1, tokens: 1, costUsd: 0, maxContextTokens: 1, crossedTarget: false }) as never;
     const entry = (n: number, extra: Partial<CostRecord>): CostRecord => ({
       id: `c${n}`, at: new Date().toISOString(), taskId: "task-alpha", phase: "IMPLEMENTING", provider: "anthropic", model: "claude-sonnet-5-5", tier: "medium", requests: 1,
@@ -337,6 +404,23 @@ describe("shepherd-config CLI", () => {
       expect(alpha.spendUsd).toBeGreaterThan(102);
       expect(r.plans[1]).toMatchObject({ active: false, ticketsTotal: 0, spendUsd: 2 });
       expect(r.plans[2]).toMatchObject({ closed: true });
+    });
+
+    it("returns the full stored run.error in activeTickets without truncating at 200 characters", async () => {
+      const tail = "DIAGNOSTIC_BEYOND_200: expected 'stopped' to equal 'running'";
+      const longError = `${"x".repeat(220)} — ${tail}`;
+      await store.update("task-alpha", "long error", (current) => ({
+        ...current,
+        ticketRuns: {
+          ...current.ticketRuns,
+          t2: { ...current.ticketRuns!.t2!, error: longError },
+        },
+      }));
+      const r = show(project) as Doc;
+      const failed = r.activeTickets.find((t: Doc) => t.id === "t2");
+      expect(failed.error).toBe(longError);
+      expect(failed.error.length).toBeGreaterThan(200);
+      expect(failed.error).toContain(tail);
     });
 
     it("plan-approve approves a draft plan and build-pause pauses an implementing build without a live claim", async () => {
@@ -368,6 +452,8 @@ describe("shepherd-config CLI", () => {
       expect(approved.note).toContain("Approved plan v1");
       expect(approved.plans.find((p: Doc) => p.id === "task-draft").approved).toBe(true);
       expect(store.load("task-draft")?.approvedVersion).toBe(1);
+      expect(approved.approval).toBeNull();
+      expect((show(project) as Doc).approval).toBeNull();
 
       // build-pause pauses task-alpha and lifts the build-in-progress marker.
       store.setActive("task-alpha");
@@ -378,6 +464,70 @@ describe("shepherd-config CLI", () => {
       expect(paused.ok).toBe(true);
       expect(paused.plans.find((p: Doc) => p.id === "task-alpha").phase).toBe("PAUSED");
       expect(store.buildInProgress("task-alpha")).toBe(false);
+    });
+
+    it("show returns approval summary only for an unapproved draft awaiting approval, and never throws on a bad model", async () => {
+      // Active task is IMPLEMENTING -> approval is null.
+      expect((show(project) as Doc).approval).toBeNull();
+
+      user("models:\n  low: agent:agy/gemini-4-neon-high\n  medium: agent:codex/gpt-6.3-astra\n  high: anthropic/claude-opus-5-5:high\n");
+      await store.create(
+        task("review-me", {
+          phase: "AWAITING_PLAN_APPROVAL",
+          plan: {
+            version: 2,
+            createdAt: at,
+            summary: "s",
+            risks: [],
+            acceptance: ["ok"],
+            groups: [{ id: "g1", summary: "g1", files: [], dependsOn: [] }],
+            overlap: [],
+            securitySensitive: false,
+            // Deliberately out of order: show() must emit low, medium, high.
+            tickets: [
+              ticket("01", "high"),
+              ticket("02", "medium"),
+              ticket("03", "low"),
+              ticket("04", "medium"),
+              ticket("05", "medium"),
+              ticket("06", "medium"),
+            ],
+          },
+        }),
+      );
+      store.setActive("task-review-me");
+
+      const before = show(project) as Doc;
+      expect(before.approval).toEqual({
+        version: 2,
+        tickets: 6,
+        models: [
+          { difficulty: "low", model: "agent:agy/gemini-4-neon-high", count: 1 },
+          { difficulty: "medium", model: "agent:codex/gpt-6.3-astra", count: 4 },
+          { difficulty: "high", model: "anthropic/claude-opus-5-5", count: 1 },
+        ],
+      });
+
+      // Missing/invalid model in config must not make show() throw.
+      user("models:\n  low: agent:claude/haiku\n  high: agent:nope\n");
+      const withBadModel = show(project) as Doc;
+      expect(withBadModel.ok).toBe(true);
+      expect(withBadModel.approval).toEqual({
+        version: 2,
+        tickets: 6,
+        models: [
+          { difficulty: "low", model: "agent:claude/haiku", count: 1 },
+          { difficulty: "medium", model: "agent:claude/sonnet", count: 4 },
+          { difficulty: "high", model: "agent:nope", count: 1 },
+        ],
+      });
+
+      // Once approved, show() returns approval: null.
+      user("models:\n  low: agent:claude/haiku\n  medium: agent:claude/sonnet\n  high: agent:claude/opus\n");
+      let out = "";
+      expect(await main(["plan-approve", "--cwd", project, "--id", "task-review-me"], (t) => (out += t), () => undefined)).toBe(0);
+      expect(JSON.parse(out).approval).toBeNull();
+      expect((show(project) as Doc).approval).toBeNull();
     });
 
     it("costs: today against the daily budget, the active plan against the task budget, by model and phase", () => {

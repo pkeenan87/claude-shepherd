@@ -89,7 +89,7 @@ describe("hook stop", () => {
     await t.stop();
     expect(t.rows("session")).toHaveLength(1);
     const note = JSON.parse(readFileSync(path.join(t.shepherd, "sessions", "sess1.json"), "utf8"));
-    expect(note).toEqual({ lastTurnEnd: new Date(START).toISOString(), contextTokens: 250_140, model: OPUS, transcriptPath: t.transcript, sessionId: "sess1" });
+    expect(note).toEqual({ lastTurnEnd: new Date(START).toISOString(), contextTokens: 250_140, model: OPUS, transcriptPath: t.transcript, sessionId: "sess1", repo: t.repo });
     // A half-written last line is skipped, and counted only when whole.
     const whole = line("m2", usage(7, 7));
     appendFileSync(t.transcript, whole.slice(0, 25));
@@ -500,6 +500,46 @@ describe("shepherd status and cost", () => {
     await t.cli(["status"]);
     const repos = JSON.parse(readFileSync(path.join(t.shepherd, "repos.json"), "utf8"));
     expect(repos).toEqual([path.join(contextOf(workflow(t.repo)).git.repoRoot, ".shepherd")]);
+  });
+
+  it("scopes status context badge to this repo, preserves repo across precompact, and never falls back after compaction", async () => {
+    const t = await setup();
+    await t.begin();
+    appendFileSync(t.transcript, line("m1", usage(100, 10, 120_000, 0)));
+    await t.stop();
+
+    // A newer session in another repo never replaces this repo's badge.
+    const other = await tempRepo();
+    const otherProj = path.join(t.home, ".claude", "projects", claudeProjectSlug(other));
+    mkdirSync(otherProj, { recursive: true });
+    const otherTranscript = path.join(otherProj, "other-sess.jsonl");
+    writeFileSync(otherTranscript, line("o1", usage(100, 10, 400_000, 0)));
+    t.clock.at += 5 * MIN;
+    await t.cli(["hook", "stop"], { session_id: "other-sess", transcript_path: otherTranscript, cwd: other, hook_event_name: "Stop" }, other);
+
+    const statusOwn = await t.cli(["status", "--json"]);
+    expect(statusOwn.json?.context).toMatchObject({ contextTokens: 120_100, warm: true });
+    expect(statusOwn.json?.text).toContain("ctx 120k warm");
+
+    // With an explicit session_id (--statusline), it still reads that session as before.
+    const byId = await t.cli(["status", "--statusline", "--json"], { cwd: t.repo, session_id: "other-sess" }, t.repo);
+    expect(byId.json?.context).toMatchObject({ contextTokens: 400_100, warm: true });
+
+    // A second session in this repo runs and then compacts: precompact keeps `repo` and clears contextTokens,
+    // and status must not fall back to the older session `sess1`.
+    const secondTranscript = path.join(t.project, "sess2.jsonl");
+    writeFileSync(secondTranscript, line("m2", usage(100, 10, 200_000, 0)));
+    t.clock.at += 5 * MIN;
+    await t.cli(["hook", "stop"], { session_id: "sess2", transcript_path: secondTranscript, cwd: t.repo, hook_event_name: "Stop" });
+    t.clock.at += 2 * MIN;
+    await t.cli(["hook", "precompact"], { session_id: "sess2", cwd: t.repo, hook_event_name: "PreCompact" });
+
+    const compactedNote = JSON.parse(readFileSync(path.join(t.shepherd, "sessions", "sess2.json"), "utf8"));
+    expect(compactedNote).toMatchObject({ sessionId: "sess2", contextTokens: 0, repo: t.repo, transcriptPath: secondTranscript });
+
+    const afterCompact = await t.cli(["status", "--json"]);
+    expect(afterCompact.json?.context).toBeNull();
+    expect(afterCompact.json?.text).not.toContain("ctx ");
   });
 });
 

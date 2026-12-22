@@ -15,6 +15,7 @@ vi.mock("gpui-kit", () => ({
 vi.mock("gpui-base", () => ({
   v_flex: () => ({}),
   h_flex: () => ({}),
+  Button: { new: () => ({}) },
   InputState: { new: () => ({}) },
   Input: class {},
   NumberInput: { new: () => ({}) },
