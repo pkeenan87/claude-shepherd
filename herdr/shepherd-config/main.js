@@ -118,6 +118,7 @@ export default class ShepherdConfig extends View {
     this.seq = 0;
     this.panelWidth = 360;
     this.ticketsOpen = false;
+    this.bodyScroll = ScrollHandle.new(); // the panel's one scroll area, below the pinned bars
     this.openSelect = null;         // currently open Select id
     this.highlightIdx = 0;
     this.outClosedId = null;        // flag set by on_mouse_down_out, consumed cleanly by trigger mousedown/click
@@ -1466,15 +1467,18 @@ export default class ShepherdConfig extends View {
       .when(!!note, (el) => el.child(note));
   }
 
-  // ---- expandable interactive ticket progress board
+  // ---- expandable interactive ticket progress board: the bar is pinned, the rows scroll with the sections
 
-  ticketBoard(t) {
+  ticketColor(status, t) {
+    return status === "done" ? t.done : status === "in-progress" ? t.working : status === "failed" ? t.blocked : t.raised;
+  }
+
+  ticketBar(t) {
     const tickets = this.data?.activeTickets ?? [];
     if (tickets.length === 0) return null;
-    const colorFor = (st) => (st === "done" ? t.done : st === "in-progress" ? t.working : st === "failed" ? t.blocked : t.raised);
     return v_flex()
       .id("ticket-board")
-      .gap(4)
+      .flex_none()
       .px(10)
       .py(6)
       .border_b(1)
@@ -1487,6 +1491,8 @@ export default class ShepherdConfig extends View {
           .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => {
             this.ticketsOpen = !this.ticketsOpen;
+            // The rows open at the top of the scroll area: show them even when it is scrolled down.
+            if (this.ticketsOpen) this.bodyScroll.scroll_to_item(0);
             cx.notify();
           })
           .child(
@@ -1496,49 +1502,55 @@ export default class ShepherdConfig extends View {
               .h(6)
               .children(
                 tickets.map((tk) => {
-                  return div().flex_1().h(6).rounded(2).bg(colorFor(tk.status));
+                  return div().flex_1().h(6).rounded(2).bg(this.ticketColor(tk.status, t));
                 }),
               ),
           )
           .child(div().text_size(10).text_color(t.dim).child(this.ticketsOpen ? "▾ tickets" : "▸ tickets")),
-      )
-      .when(this.ticketsOpen, (el) =>
-        el.child(
-          v_flex()
-            .gap(3)
-            .pt(2)
-            .children(
-              tickets.map((tk) =>
-                h_flex()
-                  .id(`tk-${tk.id}`)
-                  .gap(6)
-                  .px(4)
-                  .py(3)
-                  .rounded(4)
-                  .bg(t.raised)
-                  .items_center()
-                  .child(div().size(6).rounded(3).bg(colorFor(tk.status)))
-                  .child(div().w(20).font_semibold().text_size(10).text_color(t.muted).child(tk.id))
-                  .child(
-                    v_flex()
-                      .flex_1()
-                      .min_w(0)
-                      .child(div().truncate().text_size(11).child(tk.title))
-                      .child(
-                        div()
-                          .truncate()
-                          .text_size(10)
-                          .text_color(t.dim)
-                          .child(`${tk.difficulty}${tk.model ? ` · ${tk.model}` : ""}${tk.review && tk.review !== "-" ? ` · rev ${tk.review}` : ""}`),
-                      ),
-                  )
-                  .child(
-                    div()
-                      .text_size(10)
-                      .text_color(tk.status === "failed" ? t.blocked : t.muted)
-                      .child(tk.notMetered && !tk.costUsd ? "sub" : tk.costUsd !== undefined ? fmtUsd(tk.costUsd) : tk.status),
-                  ),
-              ),
+      );
+  }
+
+  ticketRows(t) {
+    const tickets = this.data?.activeTickets ?? [];
+    if (!this.ticketsOpen || tickets.length === 0) return null;
+    return v_flex()
+      .id("ticket-rows")
+      .flex_none()
+      .gap(3)
+      .px(10)
+      .py(6)
+      .border_b(1)
+      .border_color(t.border)
+      .children(
+        tickets.map((tk) =>
+          h_flex()
+            .id(`tk-${tk.id}`)
+            .gap(6)
+            .px(4)
+            .py(3)
+            .rounded(4)
+            .bg(t.raised)
+            .items_center()
+            .child(div().size(6).rounded(3).bg(this.ticketColor(tk.status, t)))
+            .child(div().w(20).font_semibold().text_size(10).text_color(t.muted).child(tk.id))
+            .child(
+              v_flex()
+                .flex_1()
+                .min_w(0)
+                .child(div().truncate().text_size(11).child(tk.title))
+                .child(
+                  div()
+                    .truncate()
+                    .text_size(10)
+                    .text_color(t.dim)
+                    .child(`${tk.difficulty}${tk.model ? ` · ${tk.model}` : ""}${tk.review && tk.review !== "-" ? ` · rev ${tk.review}` : ""}`),
+                ),
+            )
+            .child(
+              div()
+                .text_size(10)
+                .text_color(tk.status === "failed" ? t.blocked : t.muted)
+                .child(tk.notMetered && !tk.costUsd ? "sub" : tk.costUsd !== undefined ? fmtUsd(tk.costUsd) : tk.status),
             ),
         ),
       );
@@ -2249,7 +2261,8 @@ export default class ShepherdConfig extends View {
       );
 
     const subStrip = this.liveSubAgentsBar(t);
-    const tkBoard = this.ticketBoard(t);
+    const tkBar = this.ticketBar(t);
+    const tkRows = this.ticketRows(t);
     const bodies = {
       models: () => this.modelsBody(t),
       local: () => this.localBody(t),
@@ -2276,16 +2289,19 @@ export default class ShepherdConfig extends View {
       .child(planBar)
       .when(!!subStrip, (el) => el.child(subStrip))
       .child(this.cockpitBar(current, d, t))
-      .when(!!tkBoard, (el) => el.child(tkBoard))
+      .when(!!tkBar, (el) => el.child(tkBar))
       .child(
         v_flex()
           .flex_1()
           .min_h(0)
           .overflow_y_scrollbar()
+          .track_scroll(this.bodyScroll)
+          .child(div().h(0).flex_none()) // item 0: what scroll_to_item(0) brings into view
           .when(!!this.failure, (el) => el.child(this.banner(this.failure, t.blocked, t)))
           .when(!!this.notes.versionSkew, (el) => el.child(this.banner(this.notes.versionSkew.text, t.working, t)))
           .children(d.errors.map((e) => this.banner(e, t.blocked, t)))
           .children(d.warnings.slice(0, 3).map((w) => div().px(10).pt(6).text_size(11).text_color(t.working).child(w)))
+          .when(!!tkRows, (el) => el.child(tkRows))
           .children(SECTIONS.map(([id, title]) => this.section(id, title, summaries[id], bodies[id], t))),
       );
   }
