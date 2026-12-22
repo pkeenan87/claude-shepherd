@@ -71,6 +71,16 @@ describe("git helpers for the main checkout", () => {
     expect(await git.statusPorcelain()).toContain("?? untracked.txt");
   });
 
+  it("keeps new files in Git order across batches for repeatable review fingerprints", async () => {
+    const cwd = await tempRepo();
+    const git = new GitWorkspace(cwd);
+    const names = Array.from({ length: 9 }, (_, i) => `new-${i}.txt`);
+    for (const name of [...names].reverse()) writeFileSync(path.join(cwd, name), name + "\n");
+    const diff = await git.workingDiff("HEAD");
+    expect(diff.match(/^\+\+\+ b\/.*$/gm)).toEqual(names.map((name) => `+++ b/${name}`));
+    expect(await git.workingDiff("HEAD")).toBe(diff);
+  });
+
   it("workingDiff keeps the a/ b/ format whatever the user's diff config", async () => {
     const cwd = await tempRepo();
     for (const [key, value] of [["diff.mnemonicPrefix", "true"], ["color.ui", "always"], ["diff.noprefix", "true"]]) await sh(cwd, "config", key!, value!);

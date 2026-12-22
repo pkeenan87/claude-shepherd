@@ -148,8 +148,10 @@ export class GitWorkspace {
   /** Files under the agent directories that HEAD does not have: untracked ones, and ones staged as new. Neither is a ticket's work. */
   async agentArtefacts(cwd = this.repoRoot): Promise<string[]> {
     const safe = ["-c", "core.fsmonitor=false"];
-    const untracked = await this.git([...safe, "ls-files", "--others", "--exclude-standard", "-z", "--", ...AGENT_DIRS], cwd);
-    const staged = await this.git([...safe, "diff", "--cached", "--name-only", "--diff-filter=A", "-z", "--", ...AGENT_DIRS], cwd);
+    const [untracked, staged] = await Promise.all([
+      this.git([...safe, "ls-files", "--others", "--exclude-standard", "-z", "--", ...AGENT_DIRS], cwd),
+      this.git([...safe, "diff", "--cached", "--name-only", "--diff-filter=A", "-z", "--", ...AGENT_DIRS], cwd),
+    ]);
     return [...untracked.stdout.split("\0"), ...staged.stdout.split("\0")].filter(Boolean);
   }
 
@@ -277,19 +279,27 @@ export class GitWorkspace {
    * (repo-relative, such as the workspace dir) and untracked/newly-staged agent artefacts are left out.
    */
   async workingDiff(base: string, exclude: string[] = [], cwd = this.repoRoot): Promise<string> {
-    const point = await this.mergeBase(base, cwd);
-    const skip = [...new Set([...exclude, ...(await this.agentArtefacts(cwd))])];
+    const [point, artefacts] = await Promise.all([this.mergeBase(base, cwd), this.agentArtefacts(cwd)]);
+    const skip = [...new Set([...exclude, ...artefacts])];
     const paths = ["--", ".", ...skip.map((dir) => `:(exclude,literal)${dir}`)];
-    const tracked = await this.git(["diff", ...PLAIN_DIFF, point, ...paths], cwd);
+    const [tracked, listed] = await Promise.all([
+      this.git(["diff", ...PLAIN_DIFF, point, ...paths], cwd),
+      this.git(["ls-files", "--others", "--exclude-standard", "-z", ...paths], cwd),
+    ]);
     if (tracked.code !== 0) throw new WorkflowError("GIT", tracked.stderr || "git diff failed");
-    const listed = await this.git(["ls-files", "--others", "--exclude-standard", "-z", ...paths], cwd);
     if (listed.code !== 0) throw new WorkflowError("GIT", listed.stderr || "git ls-files failed");
     const parts = [tracked.stdout];
-    for (const file of listed.stdout.split("\0").filter(Boolean)) {
-      // Exit code 1 is how --no-index says "the files differ".
-      const added = await this.git(["diff", "--no-index", ...PLAIN_DIFF, "--", "/dev/null", file], cwd);
-      if (added.code > 1) throw new WorkflowError("GIT", added.stderr || `git diff failed for ${file}`);
-      parts.push(added.stdout);
+    const files = listed.stdout.split("\0").filter(Boolean);
+    // Bound child processes and preserve ls-files order for the review fingerprint.
+    const batchSize = 4;
+    for (let i = 0; i < files.length; i += batchSize) {
+      const batch = files.slice(i, i + batchSize);
+      const results = await Promise.all(batch.map((file) => this.git(["diff", "--no-index", ...PLAIN_DIFF, "--", "/dev/null", file], cwd)));
+      for (const [index, added] of results.entries()) {
+        // Exit code 1 is how --no-index says "the files differ".
+        if (added.code > 1) throw new WorkflowError("GIT", added.stderr || `git diff failed for ${batch[index]}`);
+        parts.push(added.stdout);
+      }
     }
     return parts.join("");
   }

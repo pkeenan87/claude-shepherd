@@ -118,12 +118,25 @@ export interface Tab {
  * the tab) when `hc run` fails or the program never becomes ready; a tab that opened is left open then.
  */
 export async function openTab(input: OpenTabInput): Promise<Tab> {
+  return (await launchTab(input)).ready();
+}
+
+/** Launch without waiting for readiness. A caller cancelling startup can close even a blocked tab. */
+export async function launchTab(input: OpenTabInput) {
+  const { client } = input;
+  const address = await client.run({ argv: withPath(input.argv, "path" in input ? input.path : process.env.PATH), cwd: input.cwd, name: input.name, labels: { ...(input.space ? { "herdr.space": input.space, "herdr.tab": input.name } : {}), ...input.labels } });
+  return {
+    ready: () => waitForReady(input, address),
+    close: () => client.kill(address).catch(() => undefined),
+  };
+}
+
+async function waitForReady(input: OpenTabInput, address: string): Promise<Tab> {
   const { client } = input;
   const sleep = input.sleep ?? defaultSleep;
   const now = input.now ?? Date.now;
   const turnTimeoutMs = input.turnTimeoutMs ?? TURN_TIMEOUT_MS;
   const readyTimeoutMs = input.readyTimeoutMs ?? READY_TIMEOUT_MS;
-  const address = await client.run({ argv: withPath(input.argv, "path" in input ? input.path : process.env.PATH), cwd: input.cwd, name: input.name, labels: { ...(input.space ? { "herdr.space": input.space, "herdr.tab": input.name } : {}), ...input.labels } });
 
   function announceBlocked(message: string) {
     client.onBlocked?.(message);

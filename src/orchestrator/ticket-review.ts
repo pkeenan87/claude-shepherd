@@ -6,7 +6,9 @@ import { SCORE_RULES, TICKET_FAIL_RISK, compareRisk, findingKey, keepFinding, ri
 import { droppedNote, firstJson, readFinding, type ParsedFinding } from "../review/scored-json.js";
 import { iso, type WorkflowContext } from "./context.js";
 import { reviewModel, routeFor } from "./routing.js";
-import { askInTab, type WarmReviewTab } from "./ticket-review-tab.js";
+import { budgetState } from "./budget.js";
+import { herdrSpace } from "../runner/ticket.js";
+import { askInTab, launchReviewer, type ReviewerLaunch, type WarmReviewTab } from "./ticket-review-tab.js";
 
 /**
  * The per-ticket review of /build. It runs in a herdr tab (`ticket-review-tab.ts`), where the reviewer reads the checkout
@@ -173,11 +175,11 @@ export function carriedFindings(state: TaskState | undefined, reported: { file?:
  * undefined when the per-ticket review is off (`review.tickets: false`) or there is no model connection. Never
  * throws for a failed call: that is `unavailable`.
  */
-export async function reviewTicket(ctx: WorkflowContext, state: TaskState, ticket: Ticket, run: TicketRun): Promise<TicketReviewOutcome | undefined> {
+export async function reviewTicket(ctx: WorkflowContext, state: TaskState, ticket: Ticket, run: TicketRun, prewarm?: Promise<ReviewerLaunch | undefined>): Promise<TicketReviewOutcome | undefined> {
   // The review runs in a herdr tab: without a herdr client it is skipped.
   if (!ctx.config.review.tickets || !ctx.herdr) return undefined;
   try {
-    return await reviewTicketUnsafe(ctx, state, ticket, run);
+    return await reviewTicketUnsafe(ctx, state, ticket, run, prewarm);
   } catch (error) {
     // Infrastructure must not block work (or throw into /build): any failure is an unavailable review.
     const why = redact((error as Error).message || "unknown error").slice(0, 300);
@@ -207,6 +209,22 @@ export async function reviewTicket(ctx: WorkflowContext, state: TaskState, ticke
  */
 const warmTabs = new Map<string, WarmReviewTab>();
 
+function usesHighRiskReviewers(ctx: WorkflowContext, state: TaskState, ticket: Ticket) {
+  return (ticketDifficulty(ticket) === "high" || state.plan?.securitySensitive === true) && (ctx.config.review.highRiskReviewers?.length ?? 0) > 0;
+}
+
+/** Only speculate on a first, single-reviewer pass. Failed launches use the normal review path. */
+export async function prewarmTicketReview(ctx: WorkflowContext, state: TaskState, ticket: Ticket, run: TicketRun): Promise<ReviewerLaunch | undefined> {
+  if (!ctx.config.review.tickets || !ctx.herdr || run.reviews?.length || usesHighRiskReviewers(ctx, state, ticket)) return;
+  const model = reviewModel(ctx.config);
+  if (routeFor(ctx, "review", model).blocked || (model.kind === "pi" && !ctx.ticketModePath)) return;
+  if (budgetState(ctx, state.taskId).status === "hard") return;
+  const where = await herdrSpace(ctx.herdr, ctx.config.build.visibleTabs);
+  if ("problem" in where) return;
+  const progress = (line: string) => ctx.progress?.(`Ticket ${ticket.id} review: ${line}`);
+  return launchReviewer(ctx, { state, ticket, model, round: 1, progress }, where.space, ctx.now().getTime());
+}
+
 /** Closes and removes any warm per-ticket reviewer tab held for this task/ticket. */
 export async function closeWarmTicketReview(taskId: string, ticketId: string): Promise<void> {
   const key = `${taskId}:${ticketId}`;
@@ -233,7 +251,7 @@ function followUpReviewPrompt(outFile: string): string {
   ].join("\n");
 }
 
-async function reviewTicketUnsafe(ctx: WorkflowContext, state: TaskState, ticket: Ticket, run: TicketRun): Promise<TicketReviewOutcome | undefined> {
+async function reviewTicketUnsafe(ctx: WorkflowContext, state: TaskState, ticket: Ticket, run: TicketRun, prewarm?: Promise<ReviewerLaunch | undefined>): Promise<TicketReviewOutcome | undefined> {
   const progress = (line: string) => ctx.progress?.(`Ticket ${ticket.id} review: ${line}`);
   const attempt = run.attempts;
   // Counted per rung + implementer, not per attempt: aborting and resuming the same model cannot buy more review rounds,
@@ -249,8 +267,7 @@ async function reviewTicketUnsafe(ctx: WorkflowContext, state: TaskState, ticket
   });
 
   // Escalate to `review.highRiskReviewers` on `high`-difficulty or security-sensitive tickets when configured.
-  const highRisk = (ticketDifficulty(ticket) === "high" || state.plan?.securitySensitive === true) && (ctx.config.review.highRiskReviewers?.length ?? 0) > 0;
-  if (highRisk) {
+  if (usesHighRiskReviewers(ctx, state, ticket)) {
     await closeWarmTicketReview(state.taskId, ticket.id);
     const specs = ctx.config.review.highRiskReviewers!.map(normalizeReviewerSpec);
     const allFindings: TicketReviewFinding[] = [];
@@ -335,6 +352,7 @@ async function reviewTicketUnsafe(ctx: WorkflowContext, state: TaskState, ticket
     ticket,
     model,
     round,
+    prewarm,
     ...(priorWarm ? { warmTab: priorWarm, followUpPrompt: followUpReviewPrompt } : {}),
     keepWarm: round === 1 ? (parsed) => reviewVerdict(parsed.findings) === "fail" : undefined,
     prompt: (outFile) => tabReviewPrompt(ticket, outFile),

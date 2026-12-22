@@ -117,6 +117,63 @@ async function setup(options: { tickets?: Ticket[]; answer?: Answer; mutate?: (c
 }
 
 describe("per-ticket review in /build", () => {
+  it("launches during checks and only sends the review after checks finish", async () => {
+    const t = await setup();
+    const client = t.ctx.herdr!;
+    const events: string[] = [];
+    const launch = client.run.bind(client);
+    const send = client.send.bind(client);
+    let launched!: () => void;
+    const started = new Promise<void>((resolve) => { launched = resolve; });
+    vi.spyOn(client, "run").mockImplementation(async (options) => {
+      const address = await launch(options);
+      events.push("launch");
+      launched();
+      return address;
+    });
+    vi.spyOn(client, "send").mockImplementation((...args) => {
+      events.push("send");
+      return send(...args);
+    });
+    vi.spyOn(t.ctx.checkRunner, "run").mockImplementation(async () => {
+      events.push("checking");
+      await started;
+      writeFileSync(path.join(t.cwd, "generated.txt"), "from checks");
+      events.push("passed");
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    const d = fakeDriver(t.cwd, () => d.write("f.txt"));
+    expect((await t.run(d.driver)).ok).toBe(true);
+    expect(events).toEqual(["checking", "launch", "passed", "send"]);
+    expect(t.progress.join("\n")).toMatch(/Ticket 01 review: .* prewarmed · ready .* after checks/);
+    expect(t.load().ticketRuns!["01"]!.reviews![0]!.verdict).toBe("pass");
+  });
+
+  it("discards an unprompted reviewer on check failure before retrying", async () => {
+    const t = await setup();
+    const kill = vi.spyOn(t.ctx.herdr!, "kill");
+    const wait = vi.spyOn(t.ctx.herdr!, "waitIdle");
+    const d = fakeDriver(t.cwd, ({ turn }) => {
+      t.passing.ok = turn > 0;
+      d.write("f.txt");
+    });
+    expect((await t.run(d.driver)).ok).toBe(true);
+    expect(kill.mock.calls.map(([address]) => address)).toEqual(["t1", "t2"]);
+    expect(wait.mock.calls.every(([address]) => address === "t2")).toBe(true);
+    expect(t.calls).toHaveLength(1);
+    expect(t.calls[0]!.prompt).toContain("Ticket 01");
+  });
+
+  it("falls back to a normal launch after a failed prewarm", async () => {
+    const t = await setup();
+    const launch = vi.spyOn(t.ctx.herdr!, "run").mockRejectedValueOnce(new Error("busy"));
+    const d = fakeDriver(t.cwd, () => d.write("f.txt"));
+    expect((await t.run(d.driver)).ok).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(t.progress.join("\n")).toMatch(/Ticket 01 review: .* ready · preparation .* · startup /);
+    expect(t.calls).toHaveLength(1);
+  });
+
   it.each(["simple", "security", "unchecked", "retry", "model off", "medium"] as const)("auto review policy for %s work", async (scenario) => {
     const t = await setup({
       tickets: [sampleTicket("01", { difficulty: scenario === "medium" ? "medium" : "low" })],
@@ -137,7 +194,10 @@ describe("per-ticket review in /build", () => {
     const result = await t.run(d.driver);
     expect(result.ok, result.text).toBe(true);
     expect(t.calls).toHaveLength(scenario === "simple" ? 0 : 1);
-    if (scenario === "simple") expect(t.progress.join("\n")).toContain("branch review");
+    if (scenario === "simple") {
+      expect(t.progress.join("\n")).toContain("branch review");
+      expect(t.progress.join("\n")).not.toContain("review: opening");
+    }
   });
 
   it("reviews a ticket once with the review model and commits on a pass", async () => {
