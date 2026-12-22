@@ -57,7 +57,7 @@ vi.mock("gpui-base", async () => {
       },
     },
     Input: { new: (state: unknown) => element("Input").state(state) },
-    NumberInput: { new: make },
+    NumberInput: { new: (state: unknown) => element("NumberInput").state(state) },
     Select: { new: (id: string) => element("Select").id(id) },
     Popup: { new: (_id: string, trigger: unknown) => element("Popup").child(trigger) },
     Scrollbar: { vertical: (id: string) => element("Scrollbar").vertical(id) },
@@ -971,5 +971,217 @@ describe("compact models section", () => {
     panel.data.reviewReviewers = [{ model: "agent:codex" }];
     expect(byId(panel.render(cx()), "sec-head-models").calls.accessibility_label[0]).toContain("1 reviewer");
     expect(byId(panel.render(cx()), "sec-head-models").calls.accessibility_label[0]).not.toContain("1 reviewers");
+  });
+});
+
+describe("complete costs, notices and less repetition", () => {
+  it("reveals all models in Costs via Show N more / Show fewer and lists every unpriced model", () => {
+    const panel = makeRichPanel();
+    panel.data.costs.today.byModel = Array.from({ length: 11 }, (_, i) => ({
+      name: `model-${i + 1}`,
+      spendUsd: (i + 1) * 0.1,
+      unknown: 0,
+    }));
+    panel.data.costs.unpriced = ["u1", "u2", "u3", "u4", "u5", "u6"];
+
+    const collapsedTree = panel.render(cx());
+    const collapsedTexts = collectTexts(byId(collapsedTree, "sec-costs"));
+    expect(collapsedTexts).toContain("model-8");
+    expect(collapsedTexts).not.toContain("model-9");
+    expect(collapsedTexts).not.toContain("model-11");
+    expect(collectTexts(byId(collapsedTree, "toggle-models-spend"))).toEqual(["Show 3 more"]);
+    expect(collapsedTexts).toContain("No pricing row: u1, u2, u3, u4, u5, u6");
+
+    byId(collapsedTree, "toggle-models-spend").calls.on_click[0](null, cx());
+    const expandedTree = panel.render(cx());
+    const expandedTexts = collectTexts(byId(expandedTree, "sec-costs"));
+    expect(expandedTexts).toContain("model-9");
+    expect(expandedTexts).toContain("model-11");
+    expect(collectTexts(byId(expandedTree, "toggle-models-spend"))).toEqual(["Show fewer"]);
+
+    byId(expandedTree, "toggle-models-spend").calls.on_click[0](null, cx());
+    expect(collectTexts(byId(panel.render(cx()), "sec-costs"))).not.toContain("model-9");
+
+    panel.data.costs.today.byModel = panel.data.costs.today.byModel.slice(0, 8);
+    expect(byId(panel.render(cx()), "toggle-models-spend")).toBeUndefined();
+  });
+
+  it("reveals all warnings via Show N more warnings / Show fewer warnings", () => {
+    const panel = makePanel();
+    panel.data.warnings = ["warn-1", "warn-2", "warn-3", "warn-4", "warn-5"];
+
+    const collapsed = panel.render(cx());
+    const collapsedTexts = collectTexts(collapsed);
+    expect(collapsedTexts).toContain("warn-3");
+    expect(collapsedTexts).not.toContain("warn-4");
+    expect(collapsedTexts).not.toContain("warn-5");
+    expect(collectTexts(byId(collapsed, "toggle-warnings"))).toEqual(["Show 2 more warnings"]);
+
+    byId(collapsed, "toggle-warnings").calls.on_click[0](null, cx());
+    const expanded = panel.render(cx());
+    const expandedTexts = collectTexts(expanded);
+    expect(expandedTexts).toContain("warn-4");
+    expect(expandedTexts).toContain("warn-5");
+    expect(collectTexts(byId(expanded, "toggle-warnings"))).toEqual(["Show fewer warnings"]);
+
+    byId(expanded, "toggle-warnings").calls.on_click[0](null, cx());
+    expect(collectTexts(panel.render(cx()))).not.toContain("warn-4");
+
+    panel.data.warnings = ["w1", "w2", "w3", "w4"];
+    expect(collectTexts(byId(panel.render(cx()), "toggle-warnings"))).toEqual(["Show 1 more warning"]);
+
+    panel.data.warnings = ["w1", "w2", "w3"];
+    expect(byId(panel.render(cx()), "toggle-warnings")).toBeUndefined();
+  });
+
+  it("shows a model discovery failure at the top of Models through loadCatalog and omits empty noteLine placeholders", async () => {
+    const panel = makeRichPanel();
+    panel.clis.set("", { cli: ["node", "cli.mjs"] });
+    const tasks: Promise<void>[] = [];
+    const liveCx: any = { notify: vi.fn(), spawn: (fn: any) => { tasks.push(Promise.resolve(fn(liveCx))); } };
+    const callSpy = vi.spyOn(panel, "call");
+
+    expect(panel.noteLine("catalog", THEME)).toBeNull();
+    expect(collectTexts(byId(panel.render(cx()), "sec-models")).join("\n")).not.toContain("discovery failed");
+
+    // Partial/per-agent failure: discoverAgentModels returns ok: true with source: "unavailable".
+    callSpy.mockResolvedValueOnce({
+      ok: true,
+      agents: {
+        claude: { source: "curated", models: [{ id: "sonnet", label: "Sonnet", source: "curated" }] },
+        codex: { source: "unavailable", models: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra", source: "curated" }] },
+        agy: { source: "unavailable", models: [] },
+      },
+      piModels: [],
+    });
+    panel.loadCatalog(liveCx, true);
+    await tasks.pop();
+    const unavailableModels = byId(panel.render(cx()), "sec-models");
+    const unavailableNote = findAll(unavailableModels, (n) =>
+      n.kids.includes("Live model discovery failed for codex, agy; showing curated list."),
+    )[0];
+    expect(unavailableNote).toBeTruthy();
+    expect(unavailableNote.calls.text_color).toEqual([THEME.working]);
+
+    // Whole-command failure: ok: false.
+    callSpy.mockResolvedValueOnce({ ok: false, error: "agent-models timed out" });
+    panel.loadCatalog(liveCx, true);
+    await tasks.pop();
+    const failedModels = byId(panel.render(cx()), "sec-models");
+    const failedNote = findAll(failedModels, (n) => n.kids.includes("agent-models timed out"))[0];
+    expect(failedNote).toBeTruthy();
+    expect(failedNote.calls.text_color).toEqual([THEME.working]);
+
+    // Recovery clears the warning when all probes succeed.
+    callSpy.mockResolvedValueOnce({
+      ok: true,
+      agents: {
+        claude: { source: "curated", models: [{ id: "sonnet", label: "Sonnet", source: "curated" }] },
+        codex: { source: "live", models: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra", source: "live" }] },
+      },
+      piModels: [],
+    });
+    panel.loadCatalog(liveCx, true);
+    await tasks.pop();
+    expect(panel.noteLine("catalog", THEME)).toBeNull();
+    expect(collectTexts(byId(panel.render(cx()), "sec-models")).join("\n")).not.toContain("discovery failed");
+    expect(collectTexts(byId(panel.render(cx()), "sec-models")).join("\n")).not.toContain("agent-models timed out");
+  });
+
+  it("styles budget number inputs with visible borders matching input() and labels each on its own line with $", () => {
+    const panel = makeRichPanel();
+    const tree = panel.render(cx());
+    const costs = byId(tree, "sec-costs");
+    const daily = byId(costs, "num-dailyUsd");
+    const task = byId(costs, "num-taskUsd");
+    for (const num of [daily, task]) {
+      expect(num).toBeTruthy();
+      expect(num.kind).toBe("NumberInput");
+      expect(num.calls.border).toEqual([1]);
+      expect(num.calls.border_color).toEqual([THEME.input]);
+      expect(num.calls.rounded).toEqual([4]);
+      expect(num.calls.bg).toEqual([THEME.background]);
+      expect(num.calls.h).toEqual([26]);
+      expect(num.calls.text_color).toEqual([THEME.foreground]);
+      expect(num.calls.text_size).toEqual([12]);
+    }
+    const texts = collectTexts(costs);
+    expect(texts).toContain("Daily budget");
+    expect(texts).toContain("Plan budget");
+    expect(texts.filter((s) => s === "$")).toHaveLength(2);
+    // Daily budget and Plan budget are on separate lines.
+    const dailyRow = findAll(costs, (n) => n.kids.some((k: any) => k?.kids?.includes?.("Daily budget")))[0];
+    expect(byId(dailyRow, "num-dailyUsd")).toBeTruthy();
+    expect(byId(dailyRow, "num-taskUsd")).toBeUndefined();
+  });
+
+  it("draws the active plan's state once and removes repeated summaries while keeping the plan meter", () => {
+    const panel = makeRichPanel();
+    const tree = panel.render(cx());
+    const allTexts = collectTexts(tree);
+
+    // Active plan's state text appears exactly once (in the pinned plan bar, not in its planRow).
+    expect(allTexts.filter((s) => s === "implementing")).toHaveLength(1);
+
+    // Active plan row keeps tickets, branch and actions, and leaves out state and spend.
+    const activeRow = byId(tree, "plan-p1");
+    const activeRowTexts = collectTexts(activeRow);
+    expect(activeRowTexts).not.toContain("implementing");
+    expect(activeRowTexts).not.toContain("$0.75+?");
+    expect(activeRowTexts).toContain("1/2 tickets · shepherd/one");
+    expect(byId(activeRow, "close-p1")).toBeTruthy();
+
+    // Closed/inactive plan row still shows its state and spend.
+    const closedRowTexts = collectTexts(byId(tree, "plan-p2"));
+    expect(closedRowTexts).toContain("closed");
+    expect(closedRowTexts).toContain("$0.25");
+
+    // Plans summary is only 'N open'; Costs summary is only today's spend; Plan meter stays.
+    expect(collectTexts(byId(tree, "sec-head-plans"))).toContain("1 open");
+    expect(collectTexts(byId(tree, "sec-head-plans")).join(" ")).not.toContain("one");
+    expect(collectTexts(byId(tree, "sec-head-costs"))).toContain("today $1.50+?");
+    expect(collectTexts(byId(tree, "sec-head-costs")).join(" ")).not.toContain("plan");
+    expect(collectTexts(byId(tree, "sec-costs"))).toContain("Plan one");
+  });
+
+  it("draws No active plan once when there is no plan and simplifies empty Plans text", () => {
+    const panel = makeRichPanel();
+    panel.data.plans = [];
+    panel.data.costs.plan = null;
+    const tree = panel.render(cx());
+    const allTexts = collectTexts(tree);
+
+    const noActiveMatches = allTexts.filter((s) => s.includes("No active plan"));
+    expect(noActiveMatches).toHaveLength(1);
+    expect(collectTexts(byId(tree, "sec-plans"))).toContain("No plans in this project.");
+    expect(collectTexts(byId(tree, "sec-plans")).join(" ")).not.toContain("/shepherd:plan starts one.");
+    expect(collectTexts(byId(tree, "sec-costs")).join(" ")).not.toContain("No active plan");
+  });
+
+  it("gives scroll content a right gutter while keeping section borders full width, fixes addLocal text, and removes panelWidth", () => {
+    const panel = makeRichPanel();
+    expect(panel.panelWidth).toBeUndefined();
+    const tree = panel.render(cx());
+    expect(tree.calls.on_size_change).toBeUndefined();
+
+    for (const id of ["plans", "costs", "models", "local"]) {
+      const sec = byId(tree, `sec-${id}`);
+      expect(sec.calls.border_b).toEqual([1]);
+      expect(sec.calls.pr).toBeUndefined();
+      const head = byId(sec, `sec-head-${id}`);
+      expect(head.calls.pr[0]).toBeGreaterThan(head.calls.pl[0]);
+      const bodyWrap = sec.kids[1];
+      expect(bodyWrap.calls.pr[0]).toBeGreaterThan(bodyWrap.calls.pl[0]);
+    }
+    const tkRows = byId(tree, "ticket-rows");
+    expect(tkRows.calls.border_b).toEqual([1]);
+    expect(tkRows.calls.pr[0]).toBeGreaterThan(tkRows.calls.pl[0]);
+
+    const c = cx();
+    panel.addLocal({ id: "llama" }, c);
+    expect(panel.notes.local).toEqual({
+      kind: "err",
+      text: "The server did not report a context window: enter one in the context field.",
+    });
   });
 });

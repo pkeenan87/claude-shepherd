@@ -71,6 +71,7 @@ import {
 const REFRESH_MS = 8000;
 const AGENT_POLL_MS = 2000;
 const SUB_AGENT_LIST_MAX_H = 176;
+const SCROLL_GUTTER = 18;
 const NO_RING = "#00000000"; // the focus border takes its place, so focusing never moves anything
 const ICON_DIR = "mods/shepherd-config/icons";
 const UNKNOWN_COST_TIP = "Includes an estimate for calls of unknown cost";
@@ -125,8 +126,9 @@ export default class ShepherdConfig extends View {
     this.agentMeta = new Map();     // agent name -> Program & { installed }
     this.agentMetaMachine = undefined;
     this.scope = "today";
+    this.allModels = false;
+    this.allWarnings = false;
     this.seq = 0;
-    this.panelWidth = 360;
     this.ticketsOpen = false;
     this.bodyScroll = ScrollHandle.new(); // the panel's one scroll area, below the pinned bars
     this.openSelect = null;         // currently open Select id
@@ -325,6 +327,8 @@ export default class ShepherdConfig extends View {
     this.editingModel = null;
     this.openSelect = null;
     this.typedModel = {};
+    this.allModels = false;
+    this.allWarnings = false;
     for (const k of MODEL_ROWS) this.releaseModelFields(k);
     this.clearReviewerPick();
     this.detected = null;
@@ -563,7 +567,17 @@ export default class ShepherdConfig extends View {
       }
       if (json.ok !== false && json.agents) {
         this.catalog = json;
-        delete this.notes.catalog;
+        const unavailable = Object.entries(json.agents)
+          .filter(([, info]) => info?.source === "unavailable")
+          .map(([name]) => name);
+        if (unavailable.length > 0) {
+          this.notes.catalog = {
+            kind: "warn",
+            text: `Live model discovery failed for ${unavailable.join(", ")}; showing curated list.`,
+          };
+        } else {
+          delete this.notes.catalog;
+        }
       } else {
         this.notes.catalog = { kind: "warn", text: json.error ?? "Model discovery failed; using curated list." };
       }
@@ -1015,7 +1029,7 @@ export default class ShepherdConfig extends View {
   addLocal(m, cx) {
     const ctx = m.contextWindow ?? positive(this.text("ctx"));
     if (!ctx) {
-      this.note("local", "err", "The server did not report a context window: enter one below.", cx);
+      this.note("local", "err", "The server did not report a context window: enter one in the context field.", cx);
       return;
     }
     const url = this.detected?.baseUrl || this.text("base").trim();
@@ -1205,14 +1219,24 @@ export default class ShepherdConfig extends View {
 
   numberInput(name, t, busy, onStep) {
     return div()
-      .w(96)
+      .w(104)
       .child(
         NumberInput.new(this.inputs[name].state)
+          .id(`num-${name}`)
           .disabled(!!busy)
+          .h(26)
+          .px(7)
+          .items_center()
+          .rounded(4)
+          .border(1)
+          .border_color(t.input)
+          .bg(t.background)
+          .text_color(t.foreground)
+          .text_size(12)
           .on_step((action, cx) => onStep(action === "increment" ? 1 : -1, cx))
           .controls_right()
-          .decrement_button(div().px(5).text_size(12).child("−"))
-          .increment_button(div().px(5).text_size(12).child("+")),
+          .decrement_button(div().px(5).text_size(12).text_color(t.muted).child("−"))
+          .increment_button(div().px(5).text_size(12).text_color(t.muted).child("+")),
       );
   }
 
@@ -1418,7 +1442,7 @@ export default class ShepherdConfig extends View {
 
   noteLine(key, t) {
     const n = this.notes[key];
-    if (!n) return div();
+    if (!n) return null;
     const color = { ok: t.done, warn: t.working, err: t.blocked }[n.kind];
     return div().text_size(11).text_color(color).child(n.text);
   }
@@ -1435,7 +1459,8 @@ export default class ShepherdConfig extends View {
           .flex()
           .flex_row()
           .gap(6)
-          .px(9)
+          .pl(9)
+          .pr(SCROLL_GUTTER - 1)
           .py(6)
           .items_center()
           .border(1)
@@ -1455,7 +1480,7 @@ export default class ShepherdConfig extends View {
               .child(summary.text ?? ""),
           ),
       )
-      .when(open, (el) => el.child(v_flex().gap(8).px(10).pb(10).child(body())));
+      .when(open, (el) => el.child(v_flex().gap(8).pl(10).pr(SCROLL_GUTTER).pb(10).child(body())));
   }
 
   // ---- live sub-agent activity strip
@@ -1728,7 +1753,8 @@ export default class ShepherdConfig extends View {
       .id("ticket-rows")
       .flex_none()
       .gap(3)
-      .px(10)
+      .pl(10)
+      .pr(SCROLL_GUTTER)
       .py(6)
       .border_b(1)
       .border_color(t.border)
@@ -1832,6 +1858,7 @@ export default class ShepherdConfig extends View {
     const row = modelDataRow(this.data, key);
     const open = this.editingModel === key;
     const summary = key === "advisor" && row.set === false ? "follows review" : modelSummary(row);
+    const note = this.noteLine(`m:${key}`, t);
     return v_flex()
       .id(`model-${key}`)
       .gap(4)
@@ -1858,7 +1885,7 @@ export default class ShepherdConfig extends View {
       )
       .when(open, (el) => el.child(this.modelEditor(key, t)))
       .when(!!row.problem, (el) => el.child(div().text_size(11).text_color(t.blocked).child(row.problem)))
-      .child(this.noteLine(`m:${key}`, t));
+      .when(!!note, (el) => el.child(note));
   }
 
   // The free-text id field, or the button that asks for it. It is drawn unasked when the dropdown cannot offer the
@@ -2088,6 +2115,7 @@ export default class ShepherdConfig extends View {
     const d = this.data;
     const current = d.reviewReviewers ?? [];
     const busy = this.busy.has("reviewers");
+    const note = this.noteLine("reviewers", t);
     return v_flex()
       .gap(5)
       .pt(6)
@@ -2149,7 +2177,7 @@ export default class ShepherdConfig extends View {
         ),
       )
       .child(this.reviewerPicker(t, busy))
-      .child(this.noteLine("reviewers", t));
+      .when(!!note, (el) => el.child(note));
   }
 
   reviewerPicker(t, busy) {
@@ -2229,8 +2257,10 @@ export default class ShepherdConfig extends View {
 
   modelsBody(t) {
     const d = this.data;
+    const catalogNote = this.noteLine("catalog", t);
     return v_flex()
       .gap(10)
+      .when(!!catalogNote, (el) => el.child(catalogNote))
       .when(d.modelsShadowedByProject, (el) =>
         el.child(div().text_size(11).text_color(t.working).child("This project's config sets models: it replaces the whole section, so changes here show but do not apply in this project.")),
       )
@@ -2257,6 +2287,7 @@ export default class ShepherdConfig extends View {
     const busy = this.busy.has("local");
     const served = x?.reachable ? x.models : [];
     const needCtx = served.some((m) => !m.contextWindow && m.configured === undefined);
+    const note = this.noteLine("local", t);
     return v_flex()
       .gap(6)
       .child(
@@ -2326,7 +2357,7 @@ export default class ShepherdConfig extends View {
             ),
         ),
       )
-      .child(this.noteLine("local", t));
+      .when(!!note, (el) => el.child(note));
   }
 
   servedRow(m, t, busy) {
@@ -2359,6 +2390,7 @@ export default class ShepherdConfig extends View {
     const busy = this.busy.has(`p:${p.id}`);
     const wt = p.worktree;
     const hasSpace = wt ? findSpace(spaces(), this.machine, wt) !== null : false;
+    const isCurrent = p.active && !p.closed;
     return v_flex()
       .id(`plan-${p.id}`)
       .gap(2)
@@ -2371,15 +2403,17 @@ export default class ShepherdConfig extends View {
           .items_center()
           .child(div().w(8).text_size(10).text_color(t.accent).child(p.active ? "●" : ""))
           .child(div().flex_1().min_w(0).truncate().font_semibold().text_size(12).text_color(p.closed ? t.muted : t.foreground).child(p.name))
-          .child(
-            div()
-              .text_size(11)
-              .text_color(t.muted)
-              .when(p.unknown > 0, (el) => el.tooltip(UNKNOWN_COST_TIP))
-              .child(p.unknown > 0 ? `${fmtUsd(p.spendUsd)}+?` : fmtUsd(p.spendUsd)),
+          .when(!isCurrent, (el) =>
+            el.child(
+              div()
+                .text_size(11)
+                .text_color(t.muted)
+                .when(p.unknown > 0, (e) => e.tooltip(UNKNOWN_COST_TIP))
+                .child(p.unknown > 0 ? `${fmtUsd(p.spendUsd)}+?` : fmtUsd(p.spendUsd)),
+            ),
           ),
       )
-      .child(div().pl(14).truncate().text_size(11).text_color(t.muted).child(p.state))
+      .when(!isCurrent, (el) => el.child(div().pl(14).truncate().text_size(11).text_color(t.muted).child(p.state)))
       .child(div().pl(14).truncate().text_size(11).text_color(t.muted).child(`${ticketsText(p)}${p.branch ? ` · ${p.branch}` : ""}${wt ? " · wt" : ""}`))
       .when(!p.closed, (el) =>
         el.child(
@@ -2404,7 +2438,7 @@ export default class ShepherdConfig extends View {
 
   plansBody(t) {
     const plans = this.data.plans;
-    if (plans.length === 0) return div().text_size(11).text_color(t.muted).child("No plans in this project. /shepherd:plan starts one.");
+    if (plans.length === 0) return div().text_size(11).text_color(t.muted).child("No plans in this project.");
     return v_flex().children(plans.map((p) => this.planRow(p, t)));
   }
 
@@ -2434,14 +2468,15 @@ export default class ShepherdConfig extends View {
     const d = this.data;
     const c = d.costs;
     const scope = this.scope === "plan" && c.plan ? c.plan : c.today;
-    const rows = scope.byModel.slice(0, 8);
+    const rows = this.allModels ? scope.byModel : scope.byModel.slice(0, 8);
+    const extraModels = Math.max(0, scope.byModel.length - 8);
     const unknownHere = scope.unknown ?? 0;
     const idleAction = d.budgets.idleAction ?? "warn";
+    const budgetsNote = this.noteLine("budgets", t);
     return v_flex()
       .gap(8)
       .child(this.meter("Today (all repos)", c.today.spendUsd, c.today.limitUsd, c.today.status, t, c.today.unknown, c.today.apiEquivalentUsd))
       .when(!!c.plan, (el) => el.child(this.meter(`Plan ${c.plan.name}`, c.plan.spendUsd, c.plan.limitUsd, c.plan.status, t, c.plan.unknown, c.plan.apiEquivalentUsd)))
-      .when(!c.plan, (el) => el.child(div().text_size(11).text_color(t.muted).child("No active plan.")))
       .child(
         h_flex()
           .gap(4)
@@ -2469,6 +2504,20 @@ export default class ShepherdConfig extends View {
                         .child(`${fmtUsd(r.spendUsd)}${r.unknown > 0 ? `+? (${r.unknown})` : ""}`),
                     ),
                 ),
+              )
+              .when(extraModels > 0, (el) =>
+                el.child(
+                  h_flex()
+                    .pt(2)
+                    .child(
+                      this.button("toggle-models-spend", this.allModels ? "Show fewer" : `Show ${extraModels} more`, t, {
+                        onClick: (_e, cx) => {
+                          this.allModels = !this.allModels;
+                          cx.notify();
+                        },
+                      }),
+                    ),
+                ),
               ),
       )
       .when(scope.byPhase.length > 0, (el) =>
@@ -2484,7 +2533,7 @@ export default class ShepherdConfig extends View {
           v_flex()
             .gap(2)
             .when(unknownHere > 0, (e) => e.child(div().text_size(11).text_color(t.working).child(`${unknownHere} unpriced call(s) in this view; budgets count them at an estimate (+?).`)))
-            .when(c.unpriced.length > 0, (e) => e.child(div().text_size(11).text_color(t.working).child(`No pricing row: ${c.unpriced.slice(0, 4).join(", ")}${c.unpriced.length > 4 ? "…" : ""}`))),
+            .when(c.unpriced.length > 0, (e) => e.child(div().text_size(11).text_color(t.working).child(`No pricing row: ${c.unpriced.join(", ")}`))),
         ),
       )
       .child(
@@ -2501,11 +2550,27 @@ export default class ShepherdConfig extends View {
             h_flex()
               .gap(6)
               .items_center()
-              .child(div().text_size(11).text_color(t.muted).child("daily"))
-              .child(this.numberInput("dailyUsd", t, this.busy.has("budgets"), (dir, cx) => this.stepBudget("dailyUsd", dir, cx)))
-              .child(div().flex_1())
-              .child(div().text_size(11).text_color(t.muted).child("task"))
-              .child(this.numberInput("taskUsd", t, this.busy.has("budgets"), (dir, cx) => this.stepBudget("taskUsd", dir, cx))),
+              .child(div().flex_1().text_size(11).text_color(t.muted).child("Daily budget"))
+              .child(
+                h_flex()
+                  .gap(4)
+                  .items_center()
+                  .child(div().text_size(11).text_color(t.muted).child("$"))
+                  .child(this.numberInput("dailyUsd", t, this.busy.has("budgets"), (dir, cx) => this.stepBudget("dailyUsd", dir, cx))),
+              ),
+          )
+          .child(
+            h_flex()
+              .gap(6)
+              .items_center()
+              .child(div().flex_1().text_size(11).text_color(t.muted).child("Plan budget"))
+              .child(
+                h_flex()
+                  .gap(4)
+                  .items_center()
+                  .child(div().text_size(11).text_color(t.muted).child("$"))
+                  .child(this.numberInput("taskUsd", t, this.busy.has("budgets"), (dir, cx) => this.stepBudget("taskUsd", dir, cx))),
+              ),
           )
           .child(
             h_flex()
@@ -2524,14 +2589,14 @@ export default class ShepherdConfig extends View {
                   ),
               ),
           )
-          .child(this.noteLine("budgets", t)),
+          .when(!!budgetsNote, (el) => el.child(budgetsNote)),
       );
   }
 
   // ---- render
 
-  banner(text, color, t) {
-    return div().mx(10).mt(8).p(8).rounded(6).bg(t.raised).border(1).border_color(color).text_size(11).text_color(color).child(text);
+  banner(text, color, t, inScroll = false) {
+    return div().ml(10).mr(inScroll ? SCROLL_GUTTER : 10).mt(8).p(8).rounded(6).bg(t.raised).border(1).border_color(color).text_size(11).text_color(color).child(text);
   }
 
   render(cx) {
@@ -2541,13 +2606,7 @@ export default class ShepherdConfig extends View {
       .size_full()
       .bg(t.surface)
       .text_color(t.foreground)
-      .text_size(12)
-      .on_size_change((sz, cx) => {
-        if (sz?.width && Math.abs(sz.width - this.panelWidth) > 8) {
-          this.panelWidth = sz.width;
-          cx.notify();
-        }
-      });
+      .text_size(12);
 
     const nextLoc = this.location();
     if (
@@ -2566,14 +2625,17 @@ export default class ShepherdConfig extends View {
     const usd = (scope) => `${fmtUsd(scope.spendUsd)}${scope.unknown > 0 ? "+?" : ""}`;
     const open = d.plans.filter((p) => !p.closed).length;
     const current = d.plans.find((p) => p.active && !p.closed);
+    const warnings = d.warnings ?? [];
+    const shownWarnings = this.allWarnings ? warnings : warnings.slice(0, 3);
+    const extraWarnings = Math.max(0, warnings.length - 3);
     const summaries = {
       models: { text: (d.reviewReviewers?.length ?? 0) > 0 ? plural(d.reviewReviewers.length, "reviewer") : "" },
       local: this.localStatus(t),
-      plans: { text: current ? `${current.name}${open > 1 ? ` · ${open} open` : ""}` : `${open} open` },
+      plans: { text: `${open} open` },
       costs: {
-        text: `${c.plan ? `plan ${usd(c.plan)} · ` : ""}today ${usd(c.today)}`,
-        color: tone(c.plan?.status === "hard" || c.today.status === "hard" ? "hard" : c.plan?.status === "soft" || c.today.status === "soft" ? "soft" : "ok"),
-        tooltip: (c.plan?.unknown ?? 0) > 0 || (c.today.unknown ?? 0) > 0 ? UNKNOWN_COST_TIP : undefined,
+        text: `today ${usd(c.today)}`,
+        color: tone(c.today.status),
+        tooltip: (c.today.unknown ?? 0) > 0 ? UNKNOWN_COST_TIP : undefined,
       },
     };
 
@@ -2642,10 +2704,31 @@ export default class ShepherdConfig extends View {
           .overflow_y_scrollbar()
           .track_scroll(this.bodyScroll)
           .child(div().h(0).flex_none()) // item 0: what scroll_to_item(0) brings into view
-          .when(!!this.failure, (el) => el.child(this.banner(this.failure, t.blocked, t)))
-          .when(!!this.notes.versionSkew, (el) => el.child(this.banner(this.notes.versionSkew.text, t.working, t)))
-          .children(d.errors.map((e) => this.banner(e, t.blocked, t)))
-          .children(d.warnings.slice(0, 3).map((w) => div().px(10).pt(6).text_size(11).text_color(t.working).child(w)))
+          .when(!!this.failure, (el) => el.child(this.banner(this.failure, t.blocked, t, true)))
+          .when(!!this.notes.versionSkew, (el) => el.child(this.banner(this.notes.versionSkew.text, t.working, t, true)))
+          .children(d.errors.map((e) => this.banner(e, t.blocked, t, true)))
+          .children(shownWarnings.map((w) => div().pl(10).pr(SCROLL_GUTTER).pt(6).text_size(11).text_color(t.working).child(w)))
+          .when(extraWarnings > 0, (el) =>
+            el.child(
+              h_flex()
+                .pl(10)
+                .pr(SCROLL_GUTTER)
+                .pt(4)
+                .child(
+                  this.button(
+                    "toggle-warnings",
+                    this.allWarnings ? "Show fewer warnings" : `Show ${extraWarnings} more ${extraWarnings === 1 ? "warning" : "warnings"}`,
+                    t,
+                    {
+                      onClick: (_e, cx) => {
+                        this.allWarnings = !this.allWarnings;
+                        cx.notify();
+                      },
+                    },
+                  ),
+                ),
+            ),
+          )
           .when(!!tkRows, (el) => el.child(tkRows))
           .children(SECTIONS.map(([id, title]) => this.section(id, title, summaries[id], bodies[id], t))),
       );
