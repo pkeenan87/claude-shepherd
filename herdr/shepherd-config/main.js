@@ -322,7 +322,10 @@ export default class ShepherdConfig extends View {
   }
 
   resetTargetState(machineChanged) {
-    this.notes = {};
+    // The catalog is per machine, so its warning outlives a repo switch, and load() tries discovery once more.
+    const catalogNote = machineChanged ? undefined : this.notes.catalog;
+    this.notes = catalogNote ? { catalog: catalogNote } : {};
+    if (catalogNote && !this.busy.has("catalog")) this.catalogMachine = undefined;
     this.draft = {};
     this.editingModel = null;
     this.openSelect = null;
@@ -568,7 +571,7 @@ export default class ShepherdConfig extends View {
       if (json.ok !== false && json.agents) {
         this.catalog = json;
         const unavailable = Object.entries(json.agents)
-          .filter(([, info]) => info?.source === "unavailable")
+          .filter(([, info]) => info?.source === "unavailable" && !info.missing) // a CLI that is not installed is no failure
           .map(([name]) => name);
         if (unavailable.length > 0) {
           this.notes.catalog = {
@@ -1748,7 +1751,8 @@ export default class ShepherdConfig extends View {
   ticketRows(t) {
     const tickets = this.data?.activeTickets ?? [];
     if (!this.ticketsOpen || tickets.length === 0) return null;
-    const live = Boolean(this.data?.buildClaimRunning || this.data?.liveBuild);
+    // Only a live claim means a build is running: its marker (liveBuild) also outlives a build that was killed.
+    const live = Boolean(this.data?.buildClaimRunning);
     return v_flex()
       .id("ticket-rows")
       .flex_none()

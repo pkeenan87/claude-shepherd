@@ -39,6 +39,8 @@ export interface AgentModelOption {
 
 export interface AgentCatalogEntry {
   source: "live" | "curated" | "cache" | "unavailable";
+  /** Unavailable because the agent's CLI is not installed, which is no discovery failure. */
+  missing?: true;
   smart?: boolean;
   models: AgentModelOption[];
 }
@@ -224,7 +226,7 @@ function pricingHint(pricing: readonly PricingRow[], agent: string, modelId: str
 }
 
 interface CacheFile {
-  entries?: Record<string, { at: number; ok: boolean; smart?: boolean; items: { id: string; label: string; note?: string }[] }>;
+  entries?: Record<string, { at: number; ok: boolean; missing?: boolean; smart?: boolean; items: { id: string; label: string; note?: string }[] }>;
 }
 
 function readCache(file: string): CacheFile {
@@ -315,11 +317,13 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
     let liveItems: { id: string; label: string; note?: string }[] = [];
     let smart: boolean | undefined;
     let source: AgentCatalogEntry["source"];
+    let missing = false;
 
     if (fresh) {
       liveItems = cached.items ?? [];
       smart = cached.smart;
       source = cached.ok ? "cache" : "unavailable";
+      missing = cached.missing === true;
     } else {
       try {
         const stdout = await run(probe.cmd, probe.args, DISCOVER_TIMEOUT_MS);
@@ -334,10 +338,11 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
         }
         source = "live";
         entries[agent] = { at: now(), ok: true, ...(smart !== undefined ? { smart } : {}), items: liveItems };
-      } catch {
+      } catch (error) {
         source = "unavailable";
+        missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";
         if (agent === "cursor-agent") smart = false;
-        entries[agent] = { at: now(), ok: false, ...(smart !== undefined ? { smart } : {}), items: [] };
+        entries[agent] = { at: now(), ok: false, ...(missing ? { missing } : {}), ...(smart !== undefined ? { smart } : {}), items: [] };
       }
       cacheDirty = true;
     }
@@ -360,7 +365,7 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
         if (item.id === "auto" || item.id === "auto-smart") continue;
         merged.push({ id: item.id, label: item.label, source: "live" });
       }
-      agents[agent] = { source, smart: !!smart, models: toOptions(agent, merged, pricing, at) };
+      agents[agent] = { source, ...(missing ? { missing: true as const } : {}), smart: !!smart, models: toOptions(agent, merged, pricing, at) };
     } else {
       // Codex's catalog is authoritative: a successful probe replaces the curated fallback.
       const authoritative = agent === "codex" && (source === "live" || source === "cache") && liveItems.length > 0;
@@ -368,7 +373,7 @@ export async function discoverAgentModels(options: DiscoverOptions = {}): Promis
         ...liveItems.map((item) => ({ ...item, source: "live" as const })),
         ...(authoritative ? [] : curated),
       ];
-      agents[agent] = { source, models: toOptions(agent, merged, pricing, at) };
+      agents[agent] = { source, ...(missing ? { missing: true as const } : {}), models: toOptions(agent, merged, pricing, at) };
     }
   }
 

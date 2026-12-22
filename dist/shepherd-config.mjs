@@ -9168,10 +9168,12 @@ async function discoverAgentModels(options = {}) {
     let liveItems = [];
     let smart;
     let source;
+    let missing = false;
     if (fresh) {
       liveItems = cached.items ?? [];
       smart = cached.smart;
       source = cached.ok ? "cache" : "unavailable";
+      missing = cached.missing === true;
     } else {
       try {
         const stdout = await run(probe.cmd, probe.args, DISCOVER_TIMEOUT_MS);
@@ -9186,10 +9188,11 @@ async function discoverAgentModels(options = {}) {
         }
         source = "live";
         entries[agent] = { at: now(), ok: true, ...smart !== void 0 ? { smart } : {}, items: liveItems };
-      } catch {
+      } catch (error) {
         source = "unavailable";
+        missing = error?.code === "ENOENT";
         if (agent === "cursor-agent") smart = false;
-        entries[agent] = { at: now(), ok: false, ...smart !== void 0 ? { smart } : {}, items: [] };
+        entries[agent] = { at: now(), ok: false, ...missing ? { missing } : {}, ...smart !== void 0 ? { smart } : {}, items: [] };
       }
       cacheDirty = true;
     }
@@ -9211,14 +9214,14 @@ async function discoverAgentModels(options = {}) {
         if (item.id === "auto" || item.id === "auto-smart") continue;
         merged.push({ id: item.id, label: item.label, source: "live" });
       }
-      agents[agent] = { source, smart: !!smart, models: toOptions(agent, merged, pricing, at) };
+      agents[agent] = { source, ...missing ? { missing: true } : {}, smart: !!smart, models: toOptions(agent, merged, pricing, at) };
     } else {
       const authoritative = agent === "codex" && (source === "live" || source === "cache") && liveItems.length > 0;
       const merged = [
         ...liveItems.map((item) => ({ ...item, source: "live" })),
         ...authoritative ? [] : curated
       ];
-      agents[agent] = { source, models: toOptions(agent, merged, pricing, at) };
+      agents[agent] = { source, ...missing ? { missing: true } : {}, models: toOptions(agent, merged, pricing, at) };
     }
   }
   if (cacheDirty) {

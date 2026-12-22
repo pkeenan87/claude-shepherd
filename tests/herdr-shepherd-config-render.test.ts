@@ -453,8 +453,11 @@ describe("ticket rows and pinned bar", () => {
       { id: "03", title: "Subscription", difficulty: "low", status: "done", elapsedMs: 60_000, costUsd: 0, notMetered: true },
     ];
 
-    const liveTree = panelWithTickets(tickets, { liveBuild: true, buildClaimRunning: false }).render(cx());
+    const liveTree = panelWithTickets(tickets, { liveBuild: true, buildClaimRunning: true }).render(cx());
     const claimTree = panelWithTickets(tickets, { liveBuild: false, buildClaimRunning: true }).render(cx());
+    // A killed build leaves its marker (liveBuild) behind, but no live claim.
+    const killedTree = panelWithTickets(tickets, { liveBuild: true, buildClaimRunning: false }).render(cx());
+    expect(collectTexts(byId(killedTree, "tk-01"))).toContain("stopped");
     const stoppedTree = panelWithTickets(tickets, { liveBuild: false, buildClaimRunning: false }).render(cx());
 
     for (const tree of [liveTree, claimTree]) {
@@ -1051,6 +1054,7 @@ describe("complete costs, notices and less repetition", () => {
         claude: { source: "curated", models: [{ id: "sonnet", label: "Sonnet", source: "curated" }] },
         codex: { source: "unavailable", models: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra", source: "curated" }] },
         agy: { source: "unavailable", models: [] },
+        opencode: { source: "unavailable", missing: true, models: [] },
       },
       piModels: [],
     });
@@ -1072,6 +1076,12 @@ describe("complete costs, notices and less repetition", () => {
     expect(failedNote).toBeTruthy();
     expect(failedNote.calls.text_color).toEqual([THEME.working]);
 
+    // A repo switch on the same machine keeps the warning and has load() try again; another machine starts clean.
+    panel.catalogMachine = null;
+    panel.resetTargetState(false);
+    expect(panel.notes).toEqual({ catalog: { kind: "warn", text: "agent-models timed out" } });
+    expect(panel.catalogMachine).toBeUndefined();
+
     // Recovery clears the warning when all probes succeed.
     callSpy.mockResolvedValueOnce({
       ok: true,
@@ -1086,6 +1096,13 @@ describe("complete costs, notices and less repetition", () => {
     expect(panel.noteLine("catalog", THEME)).toBeNull();
     expect(collectTexts(byId(panel.render(cx()), "sec-models")).join("\n")).not.toContain("discovery failed");
     expect(collectTexts(byId(panel.render(cx()), "sec-models")).join("\n")).not.toContain("agent-models timed out");
+
+    // Nothing to retry after a success, and a machine switch drops the old machine's warning.
+    panel.resetTargetState(false);
+    expect(panel.catalogMachine).toBe(null);
+    panel.notes.catalog = { kind: "warn", text: "old machine" };
+    panel.resetTargetState(true);
+    expect(panel.notes).toEqual({});
   });
 
   it("styles budget number inputs with visible borders matching input() and labels each on its own line with $", () => {
