@@ -45,4 +45,23 @@ describe("unknown cost estimates", () => {
     expect(summarize([row(1.25)], { unknownCallUsd: 0.05 }).estimatedUnknownUsd).toBe(1.25);
     expect(summarize([row()], { unknownCallUsd: 0.05 }).estimatedUnknownUsd).toBe(0.05);
   });
+
+  it("keeps actualUsd null when input/output are 0 but a priced cache counter is missing, and records $0 only when all counters are 0", async () => {
+    const { app } = await ticketWorkflow([sampleTicket("01")]);
+    const missingCache = app.observeUsage({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      usage: { input: 0, output: 0, cacheRead: null, cacheWrite: 0, requests: 1 },
+    });
+    expect(missingCache?.actualUsd).toBeNull();
+    expect(missingCache?.usageKnown).toBe(false);
+
+    const allZero = app.observeUsage({
+      provider: "anthropic",
+      model: "unpriced-model",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0 },
+    });
+    expect(allZero?.actualUsd).toBe(0);
+    expect(allZero?.usageKnown).toBe(true);
+  });
 });

@@ -8222,7 +8222,9 @@ function fromMicro(micro) {
 }
 function estimateUnknownMicro(record, pricing) {
   const listed = typeof record.listPriceUsd === "number" && record.listPriceUsd > 0 ? toMicro(record.listPriceUsd) : null;
-  if (record.inputTokens === null && record.outputTokens === null) return listed;
+  const knownTokens = (record.inputTokens ?? 0) + (record.outputTokens ?? 0) + (record.cacheReadTokens ?? 0) + (record.cacheWriteTokens ?? 0);
+  const anyNull = record.inputTokens === null || record.outputTokens === null || record.cacheReadTokens === null || record.cacheWriteTokens === null;
+  if (knownTokens === 0 && anyNull) return listed;
   const rows = pricing.filter(
     (row) => row.provider === record.provider && // A tier row prices only calls ledgered under its own id, so it is not every unknown model's worst case.
     !(isTierModelId(row.model) && row.model !== record.model) && !(isBuiltinPriceRow(row) && row.inputPerMillionUsd === 0 && row.outputPerMillionUsd === 0 && (row.cacheReadPerMillionUsd ?? 0) === 0 && (row.cacheWritePerMillionUsd ?? 0) === 0)
